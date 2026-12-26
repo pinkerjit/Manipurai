@@ -1,0 +1,6 @@
+{
+  "name": "SAYOL AI – Manipuri Language Intelligence Platform",
+  "description": "Community-powered Manipuri language collection, dictionary, transliteration, TTS, STT and AI model training platform.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

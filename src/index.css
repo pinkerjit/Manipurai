@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --primary: #49B5FF;
+    --primary-hover: #32A4F5;
+    --primary-active: #1D90E6;
+    --primary-dark: #1676C2;
+
+    --bg-main: #EDF8FF;
+    --bg-secondary: #F6FBFF;
+    --card-bg: #FFFFFF;
+    --sidebar-bg: #F3FAFF;
+    --chat-bg: #F7FCFF;
+
+    --text-primary: #142333;
+    --text-secondary: #4D657C;
+    --text-muted: #768EA4;
+    --placeholder: #90A6BA;
+    --disabled: #BCCCD9;
+
+    --border: #D9ECF8;
+    --border-light: #E8F4FC;
+    --border-focus: #5CC2FF;
+
+    --status-success: #23B96A;
+    --status-warning: #F2A33A;
+    --status-error: #E55B67;
+    --status-info: #3BA6F7;
+  }
+
+  .dark {
+    --primary: #5CC2FF;
+    --primary-hover: #7ED0FF;
+    --primary-active: #3BA6F7;
+    --primary-dark: #2587D6;
+
+    --bg-main: #0B1422;
+    --bg-secondary: #0F1B2E;
+    --card-bg: #142238;
+    --sidebar-bg: #0F1B2E;
+    --chat-bg: #101D31;
+
+    --text-primary: #F0F8FF;
+    --text-secondary: #A9C1D8;
+    --text-muted: #7D98B2;
+    --placeholder: #5B758E;
+    --disabled: #34495E;
+
+    --border: #213652;
+    --border-light: #1A2C44;
+    --border-focus: #5CC2FF;
+  }
+
+  body {
+    background: linear-gradient(180deg, #D3F0FF 0%, #EBF8FF 32%, #F8FCFF 68%, #FFFFFF 100%);
+    background-attachment: fixed;
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .dark body,
+  html.dark body {
+    background: linear-gradient(180deg, #0A1320 0%, #0E1A2D 42%, #0B1422 100%);
+    background-attachment: fixed;
+  }
+}
+
+.font-meetei {
+  font-family: 'Noto Sans Meetei Mayek', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Airy Sky-Blue Glassmorphism */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 28px -12px rgba(41, 134, 204, 0.14);
+}
+
+.dark .glass-panel {
+  background: rgba(16, 29, 49, 0.78);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(92, 194, 255, 0.14);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.45);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(215, 236, 250, 0.85);
+  box-shadow: 0 12px 32px -14px rgba(41, 134, 204, 0.13);
+}
+
+.dark .glass-card {
+  background: rgba(20, 34, 56, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(92, 194, 255, 0.16);
+  box-shadow: 0 12px 34px -14px rgba(0, 0, 0, 0.48);
+}
+
+/* Signature luminous frosted sky-blue orb inspired by reference */
+.sky-orb {
+  background:
+    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.25) 38%, rgba(255, 255, 255, 0) 64%),
+    radial-gradient(circle at 70% 78%, rgba(114, 205, 255, 0.65) 0%, rgba(173, 228, 255, 0.28) 45%, rgba(255, 255, 255, 0.85) 100%),
+    linear-gradient(145deg, #BBE8FF 0%, #DFF4FF 52%, #FFFFFF 100%);
+  box-shadow:
+    inset 0 2px 18px rgba(255, 255, 255, 0.95),
+    inset 0 -10px 26px rgba(72, 178, 245, 0.22),
+    0 18px 46px -8px rgba(64, 174, 245, 0.28);
+}
+
+.dark .sky-orb {
+  background:
+    radial-gradient(circle at 30% 24%, rgba(224, 244, 255, 0.55) 0%, rgba(125, 211, 252, 0.15) 42%, rgba(14, 30, 52, 0) 70%),
+    linear-gradient(145deg, #38BDF8 0%, #1D6FB8 56%, #0F2947 100%);
+  box-shadow:
+    inset 0 2px 20px rgba(224, 244, 255, 0.45),
+    0 18px 50px -8px rgba(56, 189, 248, 0.38);
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C5E4F7;
+  border-radius: 999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #223A57;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9ED3F5;
+}
+
+/* Audio Waveform Pulsing */
+@keyframes audio-pulse {
+  0%, 100% { height: 15%; opacity: 0.5; }
+  50% { height: 95%; opacity: 1; }
+}
+
+.animate-audio-bar {
+  animation: audio-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-audio-bar {
+    animation: none;
+    height: 45%;
+  }
+}
