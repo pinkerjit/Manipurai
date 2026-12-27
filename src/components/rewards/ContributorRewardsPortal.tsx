@@ -101,10 +101,10 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
   const [rules, setRules] = useState<RewardsRule[]>([]);
   const [globalConfig, setGlobalConfig] = useState<GlobalRewardsConfig>({
     pointToInrRate: 0.1,
-    minRedemptionPoints: 100,
-    minWithdrawalInr: 10,
-    maxDailyRewardPoints: 300,
-    maxMonthlyRewardPoints: 3000,
+    minRedemptionPoints: 1000,
+    minWithdrawalInr: 100,
+    maxDailyRewardPoints: 500,
+    maxMonthlyRewardPoints: 5000,
     dailySubmissionLimit: 30,
     eligibilityNote: 'Verified registered contributors.',
     expiryDays: null,
@@ -429,14 +429,14 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
                   <button
                     key={item.id}
                     onClick={() => setActiveNav(item.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 transition-all whitespace-nowrap ${
+                    className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 transition-all text-left ${
                       active
                         ? 'bg-gradient-to-r from-[#5EC8FF] to-[#32A0F2] text-white shadow-xs'
                         : 'text-[#4D657C] dark:text-[#9CB7D1] hover:bg-[#EAF6FF] dark:hover:bg-[#1A2C44]'
                     }`}
                   >
-                    <Icon size={15} />
-                    <span className="truncate">{item.label}</span>
+                    <Icon size={15} className="shrink-0" />
+                    <span className="leading-snug">{item.label}</span>
                   </button>
                 );
               })}
@@ -498,6 +498,46 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
           {/* 1. CONTRIBUTOR DASHBOARD */}
           {activeNav === 'dashboard' && (
             <div className="space-y-5">
+              {/* 3-Step Contributor Onboarding Guide */}
+              <div className="rounded-3xl bg-white/95 dark:bg-[#122036] border border-[#DCE8DC] dark:border-[#213652] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#142333] dark:text-white">
+                      How Manipuri Voice Contribution &amp; Rewards Work
+                    </h2>
+                    <p className="text-xs text-[#5E7B96] dark:text-[#9CB7D1]">
+                      Help build SAYOL AI&apos;s open Manipuri speech dataset in 3 simple steps.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setActiveNav('contribute')}
+                    className="px-4 py-2 rounded-full bg-[#D8EAD7] hover:bg-[#CDE4CB] text-[#1F2A1F] text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Mic size={13} /> Start Voice Contribution
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-2xl bg-[#FAFDFA] dark:bg-[#0D192B] border border-[#E6F0E6] dark:border-[#213652] p-3.5 space-y-1">
+                    <div className="font-bold text-[#142333] dark:text-white">1. Pick Word or Sentence</div>
+                    <p className="text-[11px] text-[#5E7B96] dark:text-[#9CB7D1]">
+                      Submit a Romanized or Meitei Mayek word, phrase, or dialect variant with English meaning.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#FAFDFA] dark:bg-[#0D192B] border border-[#E6F0E6] dark:border-[#213652] p-3.5 space-y-1">
+                    <div className="font-bold text-[#142333] dark:text-white">2. Record Clear Audio &amp; Consent</div>
+                    <p className="text-[11px] text-[#5E7B96] dark:text-[#9CB7D1]">
+                      Record in a quiet room (compressed safely with Opus) and set explicit AI training/export consent.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#FAFDFA] dark:bg-[#0D192B] border border-[#E6F0E6] dark:border-[#213652] p-3.5 space-y-1">
+                    <div className="font-bold text-[#142333] dark:text-white">3. Earn Verified Rewards</div>
+                    <p className="text-[11px] text-[#5E7B96] dark:text-[#9CB7D1]">
+                      Once Reviewer QA approves your audio &amp; transcript, points unlock for UPI withdrawal.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="rounded-3xl bg-white/92 dark:bg-[#122036] border border-[#D9ECF8] dark:border-[#213652] p-5">
                   <div className="text-xs text-[#5E7B96]">Approved Points</div>
@@ -544,7 +584,9 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
                   className="p-4 rounded-3xl bg-white/92 dark:bg-[#122036] border border-[#D9ECF8] dark:border-[#213652] text-left hover:border-[#5EC8FF] transition-colors"
                 >
                   <div className="text-xs font-bold text-[#142333] dark:text-white">Contribute Words, Sentences & Audio</div>
-                  <div className="text-[11px] text-[#5E7B96] mt-1">10–25 pts · All-in-one contribution studio</div>
+                  <div className="text-[11px] text-[#5E7B96] mt-1">
+                    {rules.length > 0 ? `${Math.min(...rules.map(r => r.basePoints))}–${Math.max(...rules.map(r => r.basePoints + r.audioBonusPoints))} pts` : 'Points by category'} · Live 3-type ID & waveform meter
+                  </div>
                 </button>
                 <button
                   onClick={() => setActiveNav('history')}
@@ -619,6 +661,7 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
           {activeNav === 'contribute' && (
             <UnifiedContributionSection
               authenticated={Boolean(fbUser)}
+              globalConfig={globalConfig}
               onRequireSignIn={handleSignIn}
               onOpenKeyboard={onOpenKeyboard}
               onSubmitted={() => {
@@ -667,8 +710,13 @@ export const ContributorRewardsPortal: React.FC<Props> = ({ onOpenKeyboard, defa
                         <div className="text-[#4D657C] dark:text-[#9CB7D1]">
                           {c.meaning || c.wordEnglish || c.sentenceTranslation || c.correctionNotes}
                         </div>
-                        <div className="text-[11px] font-mono text-[#5E7B96]">
-                          {c.contributionCode} · {formatContributionLabel(c.contributionType)} · {c.dialect} · {new Date(c.createdAt).toLocaleDateString()}
+                        <div className="text-[11px] font-mono text-[#5E7B96] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>{c.contributionCode} · {formatContributionLabel(c.contributionType)} · {c.dialect} · {new Date(c.createdAt).toLocaleDateString()}</span>
+                          {c.autoVerificationJson?.threeTypeIdentification?.decision?.combinedStatus && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#EAF6FF] dark:bg-[#172A44] text-[#1A73C7] dark:text-[#7ED0FF] text-[10px] font-semibold">
+                              {c.autoVerificationJson.threeTypeIdentification.decision.combinedStatus}
+                            </span>
+                          )}
                         </div>
                         {c.autoVerificationJson?.warnings?.length > 0 && (
                           <div className="text-[11px] text-amber-600">

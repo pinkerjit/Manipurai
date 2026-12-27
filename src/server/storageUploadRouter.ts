@@ -55,6 +55,16 @@ import {
 } from './audioPipelineService.ts';
 import { detectScript, generateIPA, meiteiMayekToRoman, romanToMeiteiMayek } from '../utils/linguistics.ts';
 import { normalizeManipuriText } from '../utils/knowledgeEngine.ts';
+import {
+  buildCoquiTtsDatasetPackage,
+  buildHuggingFaceDatasetPackage,
+  generateCloudRunGcsDeployScript,
+  generateCoquiVitsTtsTrainingScript,
+  generateGcsDatasetFetchScript,
+  generatePythonRequirementsTxt,
+  generateWhisperSttTrainingScript,
+  type HybridExportDatasetItem,
+} from './hybridSpeechCore.ts';
 
 const ROLE_WEIGHT: Record<StudioRole, number> = {
   contributor: 1,
@@ -1150,6 +1160,104 @@ export function createStorageUploadRouter(): express.Router {
       res.send(lines.join('\n'));
     } catch {
       res.status(500).json({ error: 'Failed to export JSONL manifest.' });
+    }
+  });
+
+  // One-click HuggingFace, Coqui TTS, and Python Training Scripts export package
+  router.get('/datasets/:id/export-package', async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid dataset ID.' });
+      const format = String(req.query.format || 'huggingface').trim().toLowerCase();
+      const details = await getDatasetDetails(id);
+      if (!details) return res.status(404).json({ error: 'Dataset version not found.' });
+
+      const allVariants = await db
+        .select()
+        .from(audioStorageVariants)
+        .where(isNull(audioStorageVariants.deletedAt));
+
+      const mappedItems: HybridExportDatasetItem[] = details.items
+        .filter(item => item.status === 'approved')
+        .map(item => {
+          const vs = allVariants.filter(v => v.contributionId === item.contributionId);
+          const flac = vs.find(v => v.variantType === 'flac_16k');
+          const opus = vs.find(v => v.variantType === 'opus_playback');
+          const orig = vs.find(v => v.variantType === 'original');
+          const detected = detectScript(item.transcriptText || '');
+          const rom = detected === 'meitei_mayek' ? meiteiMayekToRoman(item.transcriptText || '') : (item.transcriptText || '');
+          const mayek = detected === 'meitei_mayek' ? (item.transcriptText || '') : romanToMeiteiMayek(rom);
+          return {
+            recordCode: item.contributionCode,
+            split: (item.split === 'val' || item.split === 'test' ? item.split : 'train') as 'train' | 'val' | 'test',
+            audioObjectKey: flac?.objectKey || orig?.objectKey || opus?.objectKey || `${item.contributionCode}.wav`,
+            originalAudioObjectKey: orig?.objectKey || '',
+            opusAudioObjectKey: opus?.objectKey || '',
+            transcript: item.transcriptText || '',
+            meiteiMayek: mayek,
+            englishTranslation: '',
+            dialect: item.dialect || 'Imphal Central Standard',
+            speakerAnonymousId: item.speakerCode || 'SPK-ANON',
+            durationSec: Number(item.durationSeconds || 0),
+            sourceModule: 'VOICE_STUDIO',
+            detectedLanguage: 'manipuri',
+            detectedScript: item.script || detected,
+            licenseCode: item.licenseCode || details.dataset.licenseCode || 'CC-BY-4.0',
+            consentAiTraining: Boolean(item.aiModelTraining),
+            consentExport: Boolean(item.aiModelTraining && item.datasetExportRedistribution),
+          };
+        });
+
+      const versionCode = details.dataset.version;
+      const taskLower = String(details.dataset.taskType || 'STT').toLowerCase() === 'tts' ? 'tts' : 'stt';
+
+      if (format === 'coqui') {
+        const coquiPkg = buildCoquiTtsDatasetPackage({
+          versionCode,
+          name: details.dataset.name,
+          licenseCode: details.dataset.licenseCode,
+          items: mappedItems,
+        });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${versionCode}-coqui-bundle.json"`);
+        return res.json({ format: 'coqui_tts_package', ...coquiPkg });
+      }
+
+      if (format === 'python_scripts') {
+        const scriptsBundle = {
+          bundleType: 'sayol_cpu_first_training_scripts',
+          datasetVersion: versionCode,
+          honestNotice:
+            'CPU-first scripts included: fine-tune on CUDA GPU when ready, or run dry-runs/smoke tests on CPU. Never claims models are pre-trained until you execute training and evaluate.',
+          files: {
+            'train_whisper_manipuri.py': generateWhisperSttTrainingScript({ datasetVersionCode: versionCode }),
+            'train_vits_manipuri.py': generateCoquiVitsTtsTrainingScript({ datasetVersionCode: versionCode }),
+            'fetch_gcs_dataset.py': generateGcsDatasetFetchScript(),
+            'requirements.txt': generatePythonRequirementsTxt(),
+            'deploy-cloudrun-gcs.sh': generateCloudRunGcsDeployScript({
+              projectId: process.env['GOOGLE_CLOUD_PROJECT_ID'],
+              bucketName: process.env['GCS_VOICE_BUCKET'],
+              sqlInstance: process.env['CLOUD_SQL_CONNECTION_NAME'],
+            }),
+          },
+        };
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${versionCode}-python-training-scripts.json"`);
+        return res.json(scriptsBundle);
+      }
+
+      const hfPkg = buildHuggingFaceDatasetPackage({
+        versionCode,
+        name: details.dataset.name,
+        taskType: taskLower,
+        licenseCode: details.dataset.licenseCode,
+        items: mappedItems,
+      });
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${versionCode}-huggingface-bundle.json"`);
+      return res.json({ format: 'huggingface_audiofolder_package', ...hfPkg });
+    } catch {
+      res.status(500).json({ error: 'Failed to export dataset package.' });
     }
   });
 

@@ -27,6 +27,7 @@ import {
   Keyboard,
   Sun,
   Moon,
+  Palette,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import { auth, signInWithGoogle } from '../../lib/firebase';
@@ -44,11 +45,15 @@ import { type FeedbackTarget } from './phase5Api';
 
 interface Phase5PlatformProps {
   fallbackUserName: string;
+  initialSection?: string;
+  sectionRequestKey?: number;
   onOpenVoiceStudio: () => void;
   onOpenContributions: () => void;
   onOpenAdminSuite: () => void;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
+  paletteTheme?: 'green' | 'blue';
+  onTogglePaletteTheme?: () => void;
   isKeyboardOpen?: boolean;
   onToggleKeyboard?: () => void;
 }
@@ -77,15 +82,27 @@ const MOBILE_BOTTOM_TABS = [
 
 export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
   fallbackUserName,
+  initialSection,
+  sectionRequestKey,
   onOpenVoiceStudio,
   onOpenContributions,
   onOpenAdminSuite,
   isDarkMode = false,
   onToggleDarkMode,
+  paletteTheme = 'green',
+  onTogglePaletteTheme,
   isKeyboardOpen = false,
   onToggleKeyboard,
 }) => {
-  const [section, setSection] = useState('home');
+  const [section, setSection] = useState(initialSection || 'home');
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+      setDrawerOpen(false);
+      window.scrollTo({ top: 0 });
+    }
+  }, [initialSection, sectionRequestKey]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const isAdminUser = fbUser?.email?.toLowerCase() === 'datamousham@gmail.com';
@@ -134,7 +151,7 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
   const userName = fbUser?.displayName || fallbackUserName || 'Friend';
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#CFEFFF] via-[#EDF8FF] to-[#FFFFFF] dark:from-[#0A1320] dark:via-[#0E1A2D] dark:to-[#0B1422] text-[#142333] dark:text-[#F0F8FF] transition-colors">
+    <div className="min-h-screen sayol-shell-bg transition-colors">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -160,16 +177,16 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-[#0B1829]/40 backdrop-blur-xs" onClick={() => setDrawerOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-white/95 dark:bg-[#101D31] backdrop-blur-xl h-full p-4 flex flex-col justify-between shadow-2xl overflow-y-auto border-r border-[#D9ECF8] dark:border-[#213652]">
+          <aside className="relative w-72 max-w-[85vw] sayol-sidebar backdrop-blur-xl h-full p-4 flex flex-col justify-between shadow-2xl overflow-y-auto border-r">
             <div>
               <div className="flex items-center justify-between mb-5 px-2">
-                <span className="text-base font-extrabold text-[#142333] dark:text-[#F0F8FF] flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#64CBFF] to-[#32A0F2] text-white inline-flex items-center justify-center">
+                <span className="text-base font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-full sayol-active-pill inline-flex items-center justify-center">
                     <Sparkles size={14} />
                   </span>
                   SAYOL AI
                 </span>
-                <button onClick={() => setDrawerOpen(false)} className="p-1.5 rounded-full hover:bg-[#EAF6FF] dark:hover:bg-[#1B2F4A]">
+                <button onClick={() => setDrawerOpen(false)} className="p-1.5 rounded-full sayol-hover-item">
                   <X size={18} />
                 </button>
               </div>
@@ -183,8 +200,8 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
                       onClick={() => selectSection(item.id)}
                       className={`w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                         active
-                          ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] text-white shadow-sm'
-                          : 'text-[#4D657C] dark:text-[#A9C1D8] hover:bg-[#EDF8FF] dark:hover:bg-[#1A2C44]'
+                          ? 'sayol-active-pill'
+                          : 'text-[var(--text-secondary)] sayol-hover-item'
                       }`}
                     >
                       <Icon size={16} />
@@ -193,15 +210,32 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
                   );
                 })}
 
-                {isAdminUser && (
+                <button
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    onOpenVoiceStudio();
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[var(--text-secondary)] sayol-hover-item"
+                >
+                  <Cpu size={16} /> Voice & Dataset Studio
+                </button>
+
+                <button
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    onOpenAdminSuite();
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[var(--text-secondary)] sayol-hover-item"
+                >
+                  <ShieldCheck size={16} style={{ color: 'var(--accent-solid)' }} /> Admin Panel
+                </button>
+
+                {onTogglePaletteTheme && (
                   <button
-                    onClick={() => {
-                      setDrawerOpen(false);
-                      onOpenAdminSuite();
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[#4D657C] dark:text-[#A9C1D8] hover:bg-[#EDF8FF] dark:hover:bg-[#1A2C44]"
+                    onClick={onTogglePaletteTheme}
+                    className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[var(--text-secondary)] sayol-hover-item"
                   >
-                    <ShieldCheck size={16} /> Admin Panel
+                    <Palette size={16} style={{ color: 'var(--accent-solid)' }} /> Theme: {paletteTheme === 'green' ? 'Soft Green' : 'Sky Blue'}
                   </button>
                 )}
 
@@ -211,20 +245,20 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
                       setDrawerOpen(false);
                       onToggleKeyboard();
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[#4D657C] dark:text-[#A9C1D8] hover:bg-[#EDF8FF] dark:hover:bg-[#1A2C44]"
+                    className="w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[var(--text-secondary)] sayol-hover-item"
                   >
                     <Keyboard size={16} /> Meitei Mayek Keyboard
                   </button>
                 )}
               </nav>
             </div>
-            <div className="pt-4 border-t border-[#E6F3FC] dark:border-[#213652] space-y-2">
+            <div className="pt-4 border-t border-[var(--border)] space-y-2">
               {fbUser ? (
-                <button onClick={handleSignOut} className="w-full py-2.5 rounded-full border border-[#D9ECF8] dark:border-[#213652] text-xs font-semibold flex items-center justify-center gap-1.5">
+                <button onClick={handleSignOut} className="w-full py-2.5 rounded-full border border-[var(--border)] text-xs font-semibold flex items-center justify-center gap-1.5">
                   <LogOut size={14} /> Sign out
                 </button>
               ) : (
-                <button onClick={handleSignIn} className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#5EC8FF] to-[#32A0F2] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">
+                <button onClick={handleSignIn} className="w-full py-2.5 rounded-full sayol-active-pill text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">
                   <LogIn size={14} /> Sign in with Google
                 </button>
               )}
@@ -236,16 +270,16 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
       {/* Main Responsive Grid */}
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 lg:py-6 grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-6">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex flex-col justify-between rounded-[28px] bg-white/78 dark:bg-[#122036]/88 backdrop-blur-xl border border-white/90 dark:border-[#213652] p-4 h-[calc(100vh-48px)] sticky top-6 shadow-[0_14px_40px_-18px_rgba(41,134,204,0.18)]">
+        <aside className="hidden lg:flex flex-col justify-between rounded-[28px] sayol-sidebar backdrop-blur-xl border p-4 h-[calc(100vh-48px)] sticky top-6 shadow-[0_14px_40px_-18px_rgba(31,42,31,0.12)]">
           <div className="space-y-4 overflow-y-auto pr-1">
             <div className="px-2 pt-1">
-              <div className="text-sm font-extrabold text-[#142333] dark:text-[#F0F8FF] flex items-center gap-2">
-                <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#64CBFF] to-[#32A0F2] text-white inline-flex items-center justify-center shadow-xs">
+              <div className="text-sm font-extrabold text-[var(--text-primary)] flex items-center gap-2">
+                <span className="w-7 h-7 rounded-full sayol-active-pill inline-flex items-center justify-center shadow-xs">
                   <Sparkles size={14} />
                 </span>
                 SAYOL AI
               </div>
-              <p className="text-[11px] text-[#768EA4] dark:text-[#7D98B2] mt-1 pl-9">Manipuri Assistant</p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1 pl-9">Manipuri Assistant</p>
             </div>
 
             <nav className="space-y-1">
@@ -258,75 +292,97 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
                     onClick={() => selectSection(item.id)}
                     className={`w-full px-3.5 py-2.5 rounded-full text-xs font-semibold flex items-center gap-2.5 transition-all ${
                       active
-                        ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] text-white shadow-[0_6px_16px_-6px_rgba(50,160,242,0.65)]'
-                        : 'text-[#4D657C] dark:text-[#9CB7D1] hover:bg-[#EAF6FF] dark:hover:bg-[#1A2C44] hover:text-[#142333] dark:hover:text-white'
+                        ? 'sayol-active-pill'
+                        : 'text-[var(--text-secondary)] sayol-hover-item'
                     }`}
                   >
-                    <Icon size={15} className={active ? 'text-white' : 'text-[#6A849E] dark:text-[#7D98B2]'} />
+                    <Icon size={15} />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
-            <div className="pt-3 border-t border-[#E6F3FC] dark:border-[#213652] space-y-1">
+            <div className="pt-3 border-t border-[var(--border)] space-y-1">
               <button
                 onClick={onOpenVoiceStudio}
-                className="w-full px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[#5C738A] dark:text-[#8FB0CE] hover:bg-[#EAF6FF] dark:hover:bg-[#1A2C44]"
+                className="w-full px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[var(--text-secondary)] sayol-hover-item"
               >
-                <Cpu size={14} /> Voice & Dataset Studio
+                <Cpu size={14} style={{ color: 'var(--accent-solid)' }} /> Voice & Dataset Studio
               </button>
-              {isAdminUser && (
-                <button
-                  onClick={onOpenAdminSuite}
-                  className="w-full px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-2.5 text-[#5C738A] dark:text-[#8FB0CE] hover:bg-[#EAF6FF] dark:hover:bg-[#1A2C44]"
-                >
-                  <ShieldCheck size={14} /> Admin Panel
-                </button>
-              )}
-
+              <button
+                onClick={onOpenAdminSuite}
+                data-testid="sidebar-admin-shortcut"
+                className="w-full px-3.5 py-2 rounded-full text-xs font-semibold flex items-center justify-between gap-2 text-[var(--text-secondary)] sayol-hover-item"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ShieldCheck size={14} style={{ color: 'var(--accent-solid)' }} /> Admin Panel
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full sayol-accent-badge font-bold">
+                  {isAdminUser ? 'Admin' : 'Console'}
+                </span>
+              </button>
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[#E6F3FC] dark:border-[#213652] space-y-2.5">
-            {(onToggleKeyboard || onToggleDarkMode) && (
-              <div className="flex items-center gap-2">
-                {onToggleKeyboard && (
+          <div className="pt-3 border-t border-[var(--border)] space-y-2">
+            {(onToggleKeyboard || onToggleDarkMode || onTogglePaletteTheme) && (
+              <div className="space-y-1.5">
+                {onTogglePaletteTheme && (
                   <button
-                    onClick={onToggleKeyboard}
-                    title="Toggle Meitei Mayek Keyboard"
-                    className={`flex-1 py-2 px-2.5 rounded-full border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                      isKeyboardOpen
-                        ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] border-transparent text-white'
-                        : 'bg-[#F2FAFF] dark:bg-[#172B47] border-[#D9ECF8] dark:border-[#213652] text-[#4D657C] dark:text-[#A9C1D8] hover:text-[#142333]'
-                    }`}
+                    onClick={onTogglePaletteTheme}
+                    data-testid="palette-theme-toggle"
+                    title={`Switch to ${paletteTheme === 'green' ? 'Sky Blue' : 'Soft Green'} Theme`}
+                    className="w-full py-2 px-3 rounded-full bg-white/80 dark:bg-[#1D261D]/80 border border-[var(--border)] text-[11px] font-semibold text-[var(--text-primary)] sayol-hover-item flex items-center justify-between gap-1.5 transition-colors"
                   >
-                    <Keyboard size={13} />
-                    <span>Mayek</span>
+                    <span className="flex items-center gap-1.5">
+                      <Palette size={13} style={{ color: 'var(--accent-solid)' }} />
+                      <span>Theme: {paletteTheme === 'green' ? 'Soft Green' : 'Sky Blue'}</span>
+                    </span>
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-white/80 shadow-xs"
+                      style={{ background: paletteTheme === 'green' ? '#A6CFA3' : '#49B5FF' }}
+                    />
                   </button>
                 )}
-                {onToggleDarkMode && (
-                  <button
-                    onClick={onToggleDarkMode}
-                    title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                    className="flex-1 py-2 px-2.5 rounded-full bg-[#F2FAFF] dark:bg-[#172B47] border border-[#D9ECF8] dark:border-[#213652] text-[11px] font-semibold text-[#4D657C] dark:text-[#A9C1D8] hover:text-[#142333] flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    {isDarkMode ? <Sun size={13} /> : <Moon size={13} />}
-                    <span>{isDarkMode ? 'Light' : 'Dark'}</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {onToggleKeyboard && (
+                    <button
+                      onClick={onToggleKeyboard}
+                      title="Toggle Meitei Mayek Keyboard"
+                      className={`flex-1 py-2 px-2.5 rounded-full border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                        isKeyboardOpen
+                          ? 'sayol-active-pill border-transparent'
+                          : 'bg-white/80 dark:bg-[#1D261D]/80 border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Keyboard size={13} />
+                      <span>Mayek</span>
+                    </button>
+                  )}
+                  {onToggleDarkMode && (
+                    <button
+                      onClick={onToggleDarkMode}
+                      title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                      className="flex-1 py-2 px-2.5 rounded-full bg-white/80 dark:bg-[#1D261D]/80 border border-[var(--border)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      {isDarkMode ? <Sun size={13} /> : <Moon size={13} />}
+                      <span>{isDarkMode ? 'Light' : 'Dark'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
             {fbUser ? (
               <div className="flex items-center justify-between gap-2 px-2">
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-[#142333] dark:text-white truncate">{fbUser.displayName || 'User'}</div>
-                  <div className="text-[10px] text-[#7E96AD] truncate">{fbUser.email}</div>
+                  <div className="text-xs font-bold text-[var(--text-primary)] truncate">{fbUser.displayName || 'User'}</div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">{fbUser.email}</div>
                 </div>
                 <button
                   onClick={handleSignOut}
                   title="Sign out"
-                  className="p-1.5 rounded-full text-[#7E96AD] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                  className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                 >
                   <LogOut size={14} />
                 </button>
@@ -334,7 +390,7 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
             ) : (
               <button
                 onClick={handleSignIn}
-                className="w-full py-2.5 px-3 rounded-full bg-gradient-to-r from-[#64CBFF] to-[#32A0F2] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-[0_6px_16px_-4px_rgba(50,160,242,0.5)] hover:opacity-95 transition-opacity"
+                className="w-full py-2.5 px-3 rounded-full sayol-active-pill text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 transition-opacity"
               >
                 <LogIn size={14} /> Sign in with Google
               </button>
@@ -349,33 +405,39 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
             <button
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu"
-              className="p-2.5 rounded-full bg-white/90 dark:bg-[#142238] border border-white dark:border-[#213652] shadow-xs text-[#142333] dark:text-white"
+              className="p-2.5 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] shadow-xs text-[var(--text-primary)]"
             >
               <Menu size={18} />
             </button>
-            <span className="text-sm font-extrabold tracking-tight text-[#142333] dark:text-[#F0F8FF]">
+            <span className="text-sm font-extrabold tracking-tight text-[var(--text-primary)]">
               {section === 'home' ? 'SAYOL AI' : NAV_ITEMS.find(n => n.id === section)?.label || 'SAYOL AI'}
             </span>
             <div className="flex items-center gap-1.5">
+              {onTogglePaletteTheme && (
+                <button
+                  onClick={onTogglePaletteTheme}
+                  aria-label="Switch color theme"
+                  className="p-2 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] shadow-xs text-[var(--text-secondary)]"
+                >
+                  <Palette size={15} style={{ color: 'var(--accent-solid)' }} />
+                </button>
+              )}
               {onToggleDarkMode && (
                 <button
                   onClick={onToggleDarkMode}
-                  aria-label="Toggle theme"
-                  className="p-2 rounded-full bg-white/90 dark:bg-[#142238] border border-white dark:border-[#213652] shadow-xs text-[#4D657C] dark:text-[#A9C1D8]"
+                  aria-label="Toggle dark mode"
+                  className="p-2 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] shadow-xs text-[var(--text-secondary)]"
                 >
                   {isDarkMode ? <Sun size={15} /> : <Moon size={15} />}
                 </button>
               )}
-              {isAdminUser && (
-                <button
-                  onClick={onOpenAdminSuite}
-                  aria-label="Admin Panel"
-                  className="p-2 rounded-full bg-white/90 dark:bg-[#142238] border border-white dark:border-[#213652] shadow-xs text-[#4D657C] dark:text-[#A9C1D8]"
-                >
-                  <ShieldCheck size={15} />
-                </button>
-              )}
-
+              <button
+                onClick={onOpenAdminSuite}
+                aria-label="Admin Panel"
+                className="p-2 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] shadow-xs text-[var(--text-secondary)]"
+              >
+                <ShieldCheck size={15} style={{ color: 'var(--accent-solid)' }} />
+              </button>
             </div>
           </div>
 
@@ -445,7 +507,7 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
       </div>
 
       {/* Mobile Bottom Tab Bar matching reference pill dock */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/95 dark:bg-[#0F1B2E]/95 backdrop-blur-xl border-t border-[#D9ECF8] dark:border-[#213652] px-2 py-2 flex items-center justify-around">
+      <nav className="fixed bottom-0 left-0 right-0 z-40 lg:hidden sayol-sidebar backdrop-blur-xl border-t px-2 py-2 flex items-center justify-around">
         {MOBILE_BOTTOM_TABS.map(tab => {
           const Icon = tab.icon;
           const active = section === tab.id;
@@ -455,8 +517,8 @@ export const Phase5Platform: React.FC<Phase5PlatformProps> = ({
               onClick={() => setSection(tab.id)}
               className={`px-3.5 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
                 active
-                  ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] text-white shadow-[0_6px_14px_-4px_rgba(59,166,247,0.55)]'
-                  : 'text-[#6E89A3] dark:text-[#8FB0CE]'
+                  ? 'sayol-active-pill'
+                  : 'text-[var(--text-secondary)]'
               }`}
             >
               <Icon size={16} />

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { p5Fetch } from './phase5Api';
 import { auth, signInWithGoogle } from '../../lib/firebase';
+import { VoiceConsentCenter } from '../voice-engine/VoiceConsentCenter';
 
 interface NotifyProps {
   onNotify: (msg: string, isError?: boolean) => void;
@@ -303,6 +304,8 @@ export const SettingsTab: React.FC<NotifyProps & { onSignIn: () => void; isAuthe
           <Save size={14} /> Save Preferences
         </button>
       </div>
+
+      <VoiceConsentCenter onNotify={onNotify} />
 
       <div className="rounded-3xl bg-white dark:bg-[#142238] border border-red-100 dark:border-red-900/40 p-6 flex flex-wrap items-center justify-between gap-3">
         <div>

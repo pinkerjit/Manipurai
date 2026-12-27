@@ -35,6 +35,7 @@ import { DatasetManagerTab, TrainingStudioTab } from './DatasetTrainingTab';
 import { ModelEvaluationTab, DeployedModelsTab } from './EvaluationDeployTab';
 import { StorageDashboardTab } from './StorageDashboardTab';
 import { AdminApiOpsPanel } from '../AdminApiOpsPanel';
+import { VoiceEngineStudioPanel } from '../voice-engine/VoiceEngineStudioPanel';
 import type { AudioContributionRow, StudioSectionId } from './StudioTypes';
 
 interface VoiceDatasetStudioProps {
@@ -43,6 +44,7 @@ interface VoiceDatasetStudioProps {
 
 const NAV_SECTIONS: { id: StudioSectionId; label: string; icon: React.ComponentType<any> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'voice_engine', label: 'Voice Data Engine', icon: Database },
   { id: 'tts', label: 'TTS Studio', icon: Volume2 },
   { id: 'stt', label: 'STT Studio', icon: Mic },
   { id: 'collect', label: 'Audio Collection', icon: Upload },
@@ -209,16 +211,16 @@ export const VoiceDatasetStudio: React.FC<VoiceDatasetStudioProps> = ({
   const visibleNavSections = NAV_SECTIONS.filter(sec => sec.id !== 'admin' || isVerifiedStudioAdmin);
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#CFEFFF] via-[#EFF9FF] to-[#FFFFFF] dark:from-[#0A1320] dark:via-[#0E1A2D] dark:to-[#0B1422] text-[#142333] dark:text-[#F0F8FF]">
+    <div className="min-h-screen sayol-shell-bg text-[var(--sayol-text-primary)]">
       <div className="max-w-[1440px] mx-auto flex">
         {/* Sidebar Navigation (Desktop) */}
-        <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-[#D9ECF8] dark:border-[#213652] bg-white/82 dark:bg-[#101D31]/90 backdrop-blur-xl min-h-screen p-4 justify-between gap-6">
+        <aside className="hidden lg:flex flex-col w-64 shrink-0 sayol-sidebar backdrop-blur-xl min-h-screen p-4 justify-between gap-6">
           <div className="space-y-5">
             <div className="px-2 space-y-0.5">
-              <div className="text-sm font-bold tracking-tight text-[#1A73C7] dark:text-[#7ED0FF]">
+              <div className="text-sm font-bold tracking-tight text-[var(--sayol-accent)]">
                 Voice & Dataset Studio
               </div>
-              <div className="text-[11px] text-[#6A849E] dark:text-[#8FB0CE]">
+              <div className="text-[11px] text-[var(--sayol-text-muted)]">
                 Manipuri Speech & AI Pipeline
               </div>
             </div>
@@ -231,10 +233,10 @@ export const VoiceDatasetStudio: React.FC<VoiceDatasetStudioProps> = ({
                   <button
                     key={sec.id}
                     onClick={() => setActiveSection(sec.id)}
-                    className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-2xl text-xs font-medium transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] text-white font-semibold shadow-xs'
-                        : 'text-[#4D657C] dark:text-[#9CB7D1] hover:bg-[#EAF6FF] dark:hover:bg-[#1A2C44] hover:text-[#142333] dark:hover:text-white'
+                        ? 'sayol-active-pill font-semibold shadow-xs'
+                        : 'text-[var(--sayol-text-secondary)] sayol-hover-item'
                     }`}
                   >
                     <Icon size={15} className="shrink-0" />
@@ -317,7 +319,7 @@ export const VoiceDatasetStudio: React.FC<VoiceDatasetStudioProps> = ({
 
           {/* Mobile Drawer */}
           {mobileMenuOpen && (
-            <div className="lg:hidden border-b border-[#D9ECF8] dark:border-[#213652] bg-white/95 dark:bg-[#101D31] p-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            <div className="lg:hidden border-b border-[var(--sayol-border)] bg-[var(--sayol-surface)] p-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {visibleNavSections.map(sec => {
                 const Icon = sec.icon;
                 const active = activeSection === sec.id;
@@ -328,10 +330,10 @@ export const VoiceDatasetStudio: React.FC<VoiceDatasetStudioProps> = ({
                       setActiveSection(sec.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium ${
+                    className={`flex items-center gap-2 px-3 py-2 rounded-2xl text-xs font-medium ${
                       active
-                        ? 'bg-gradient-to-r from-[#5EC8FF] to-[#3DA8F7] text-white font-semibold'
-                        : 'text-[#4D657C] dark:text-[#9CB7D1] hover:bg-[#EAF6FF]'
+                        ? 'sayol-active-pill font-semibold'
+                        : 'text-[var(--sayol-text-secondary)] sayol-hover-item'
                     }`}
                   >
                     <Icon size={14} />
@@ -590,6 +592,13 @@ export const VoiceDatasetStudio: React.FC<VoiceDatasetStudioProps> = ({
                       </table>
                     </div>
                   </div>
+                )}
+
+                {/* CENTRALIZED VOICE DATA ENGINE */}
+                {activeSection === 'voice_engine' && (
+                  <VoiceEngineStudioPanel
+                    onNotify={(msg, isErr) => showToast(msg, isErr ? 'error' : 'success')}
+                  />
                 )}
 
                 {/* 11. ADMIN SETTINGS */}

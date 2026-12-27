@@ -31,6 +31,7 @@ import {
   Keyboard,
   Sun,
   Moon,
+  Palette,
 } from 'lucide-react';
 
 export default function App() {
@@ -41,9 +42,25 @@ export default function App() {
   const [contributorSubTab, setContributorSubTab] = useState<string>('overview');
   const [currentUser, setCurrentUser] = useState<User>(initialUsers[0]);
   const [allUsers, setAllUsers] = useState<User[]>(initialUsers);
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sayol_dark_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [paletteTheme, setPaletteTheme] = useState<'green' | 'blue'>(() => {
+    try {
+      const saved = localStorage.getItem('sayol_palette_theme');
+      return saved === 'blue' ? 'blue' : 'green';
+    } catch {
+      return 'green';
+    }
+  });
   const [isKeyboardOpen, setIsKeyboardOpen] = useState<boolean>(false);
   const [activeTranslatorSeedText, setActiveTranslatorSeedText] = useState<string>('');
+  const [phase5Section, setPhase5Section] = useState<string>('home');
+  const [phase5SectionKey, setPhase5SectionKey] = useState<number>(0);
   const lastFocusedInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -65,14 +82,30 @@ export default function App() {
     return () => document.removeEventListener('focusin', onFocusIn);
   }, []);
 
-  // Handle dark mode class toggle on body/html
+  // Handle dark mode & Soft Green / Sky Blue palette attributes on html root
   useEffect(() => {
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
     } else {
       document.documentElement.classList.remove('dark');
     }
+    try {
+      localStorage.setItem('sayol_dark_mode', String(isDarkMode));
+    } catch {
+      // ignore storage quota errors
+    }
   }, [isDarkMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-palette', paletteTheme);
+    try {
+      localStorage.setItem('sayol_palette_theme', paletteTheme);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [paletteTheme]);
+
+  const togglePaletteTheme = () => setPaletteTheme(prev => (prev === 'green' ? 'blue' : 'green'));
 
   // Sync users list from server
   const refreshUsers = async () => {
@@ -101,8 +134,52 @@ export default function App() {
     setActiveTab('translator');
   };
 
+  const handleOpenModuleFromAdmin = (moduleId: string) => {
+    const phase5Map: Record<string, string> = {
+      dictionary: 'dictionary',
+      ai_chat: 'chat',
+      voice_assistant: 'voice',
+      translate: 'translate',
+      learning: 'learn',
+      pronunciation: 'coach',
+      vocabulary: 'vocabulary',
+      history: 'history',
+    };
+
+    if (moduleId === 'contributions') {
+      setContributorSubTab('overview');
+      setActiveTab('contributor');
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    if (moduleId === 'voice_studio') {
+      setActiveTab('voice_studio');
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    if (moduleId === 'standalone_dictionary') {
+      setActiveTab('dictionary');
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    const mappedSection = phase5Map[moduleId];
+    if (mappedSection) {
+      setPhase5Section(mappedSection);
+      setPhase5SectionKey(k => k + 1);
+      setActiveTab('phase5');
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    setActiveTab('phase5');
+    window.scrollTo({ top: 0 });
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#D3F0FF] via-[#EFF9FF] to-[#FFFFFF] dark:from-[#0A1320] dark:via-[#0E1A2D] dark:to-[#0B1422] text-[#142333] dark:text-[#F0F8FF] transition-colors duration-200">
+    <div className="min-h-screen flex flex-col sayol-shell-bg transition-colors duration-200">
       {/* Floating Virtual Keyboard Drawer if opened */}
       {isKeyboardOpen && (
         <div className="fixed bottom-3 left-2 right-2 sm:left-auto sm:right-4 z-50 animate-slide-up sm:w-[660px] max-w-[calc(100vw-16px)]">
@@ -119,20 +196,29 @@ export default function App() {
           <div className="max-w-[1440px] mx-auto px-4 pt-4 flex items-center justify-between gap-3">
             <button
               onClick={() => setActiveTab('phase5')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/90 dark:bg-[#142238] border border-[#D9ECF8] dark:border-[#213652] text-xs font-semibold text-[#142333] dark:text-[#F0F8FF] shadow-xs hover:bg-white dark:hover:bg-[#1C304A] transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:bg-white transition-colors"
             >
               <ArrowLeft size={14} />
               <span>Back to Home</span>
             </button>
             <div className="flex items-center gap-2">
               <button
+                onClick={togglePaletteTheme}
+                title={`Switch to ${paletteTheme === 'green' ? 'Sky Blue' : 'Soft Green'} Theme`}
+                aria-label={`Switch to ${paletteTheme === 'green' ? 'Sky Blue' : 'Soft Green'} Theme`}
+                className="h-9 px-3 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors flex items-center gap-1.5 shadow-xs"
+              >
+                <Palette size={14} style={{ color: 'var(--accent-solid)' }} />
+                <span>{paletteTheme === 'green' ? 'Soft Green' : 'Sky Blue'}</span>
+              </button>
+              <button
                 onClick={() => setIsKeyboardOpen(!isKeyboardOpen)}
                 title="Toggle Meitei Mayek Keyboard"
                 aria-label="Toggle Meitei Mayek Keyboard"
                 className={`h-9 w-9 rounded-full border transition-all flex items-center justify-center shadow-xs ${
                   isKeyboardOpen
-                    ? 'bg-gradient-to-br from-[#5EC8FF] to-[#3DA8F7] border-transparent text-white'
-                    : 'bg-white/90 dark:bg-[#142238] border-[#D9ECF8] dark:border-[#213652] text-[#4D657C] dark:text-[#A9C1D8] hover:text-[#142333]'
+                    ? 'sayol-active-pill border-transparent'
+                    : 'bg-white/90 dark:bg-[#182018] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Keyboard size={15} />
@@ -141,7 +227,7 @@ export default function App() {
                 onClick={() => setIsDarkMode(!isDarkMode)}
                 title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 aria-label={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className="h-9 w-9 rounded-full bg-white/90 dark:bg-[#142238] border border-[#D9ECF8] dark:border-[#213652] text-[#4D657C] dark:text-[#A9C1D8] hover:text-[#142333] transition-colors flex items-center justify-center shadow-xs"
+                className="h-9 w-9 rounded-full bg-white/90 dark:bg-[#182018] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-center shadow-xs"
               >
                 {isDarkMode ? <Sun size={15} /> : <Moon size={15} />}
               </button>
@@ -152,11 +238,15 @@ export default function App() {
         {activeTab === 'phase5' && (
           <Phase5Platform
             fallbackUserName={currentUser.name}
+            initialSection={phase5Section}
+            sectionRequestKey={phase5SectionKey}
             onOpenVoiceStudio={() => setActiveTab('voice_studio')}
             onOpenContributions={() => setActiveTab('contributor')}
             onOpenAdminSuite={() => setActiveTab('admin')}
             isDarkMode={isDarkMode}
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+            paletteTheme={paletteTheme}
+            onTogglePaletteTheme={togglePaletteTheme}
             isKeyboardOpen={isKeyboardOpen}
             onToggleKeyboard={() => setIsKeyboardOpen(!isKeyboardOpen)}
           />
@@ -229,6 +319,7 @@ export default function App() {
             currentUser={currentUser}
             onRefreshData={refreshUsers}
             onOpenDeveloperPortal={() => setActiveTab('api_portal')}
+            onOpenModule={handleOpenModuleFromAdmin}
           />
         )}
 
@@ -242,17 +333,17 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-[#D9ECF8] dark:border-[#213652] bg-white/75 dark:bg-[#0F1B2E]/85 backdrop-blur-md py-10 px-4">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-[#4D657C] dark:text-[#8FB0CE]">
+      <footer className="border-t border-[var(--border)] bg-[var(--sidebar-bg)] backdrop-blur-md py-10 px-4">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-[var(--text-secondary)]">
           <div className="flex items-center space-x-3 text-center md:text-left">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#64CBFF] to-[#32A0F2] text-white font-meetei font-bold text-base flex items-center justify-center shadow-xs">
+            <div className="w-8 h-8 rounded-full sayol-active-pill font-meetei font-bold text-base flex items-center justify-center shadow-xs">
               ꯁ
             </div>
             <div>
-              <div className="font-bold text-[#142333] dark:text-[#F0F8FF]">
+              <div className="font-bold text-[var(--text-primary)]">
                 SAYOL AI – Manipuri Language Intelligence Platform
               </div>
-              <p className="text-[11px] text-[#768EA4] dark:text-[#7D98B2]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Open-source dictionary, acoustic voice collection, and neural AI training infrastructure.
               </p>
             </div>

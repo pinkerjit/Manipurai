@@ -222,6 +222,14 @@ export const TtsStudioTab: React.FC<TtsStudioTabProps> = ({ adapters, onToast })
   };
 
   const handleDownloadWav = () => {
+    if (result?.mode === 'external_tts_audio' && typeof result?.audioUrl === 'string' && result.audioUrl.startsWith('data:')) {
+      const a = document.createElement('a');
+      a.href = result.audioUrl;
+      a.download = `sayol-tts-external-${Date.now()}.wav`;
+      a.click();
+      onToast('Downloaded synthesized external TTS audio.', 'success');
+      return;
+    }
     const roman = result?.romanizedManipuri || inputText;
     const blob = generatePreviewWavBlob(roman, speed, pitch);
     const url = URL.createObjectURL(blob);
@@ -448,6 +456,9 @@ export const TtsStudioTab: React.FC<TtsStudioTabProps> = ({ adapters, onToast })
                 <div className="text-xs font-mono text-slate-600 dark:text-slate-400">
                   IPA: {result.ipa}
                 </div>
+              )}
+              {result.audioUrl && (
+                <audio src={result.audioUrl} controls className="w-full h-9" />
               )}
               {result.dictionaryGrounding && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">

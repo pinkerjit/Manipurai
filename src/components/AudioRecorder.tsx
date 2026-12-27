@@ -51,6 +51,7 @@ export const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const [transcriptRoman, setTranscriptRoman] = useState(initialTranscript);
   const [transcriptMayek, setTranscriptMayek] = useState(initialMeiteiMayek);
   const [submissionStatus, setSubmissionStatus] = useState<string | null>(null);
+  const [consentError, setConsentError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'record' | 'upload'>('record');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -247,9 +248,10 @@ export const AudioRecorder: React.FC<AudioRecorderProps> = ({
 
   const handleSubmitToQueue = async () => {
     if (!licenseAgreed || !speakerConsent) {
-      alert('You must provide speaker consent and accept the open licensing terms before submitting.');
+      setConsentError('You must provide speaker consent and accept the open licensing terms before submitting.');
       return;
     }
+    setConsentError(null);
 
     try {
       setSubmissionStatus('submitting');
@@ -584,6 +586,11 @@ export const AudioRecorder: React.FC<AudioRecorderProps> = ({
         </div>
 
         {/* Submit to Review Queue Button */}
+        {consentError && (
+          <div className="p-3 rounded-xl bg-[#E25D5D]/10 border border-[#E25D5D]/30 text-xs font-semibold text-[#c94242]">
+            {consentError}
+          </div>
+        )}
         <div className="flex items-center justify-between pt-2">
           <div className="text-xs text-[#768EA4]">
             Submissions undergo automatic quality verification and reviewer approval.

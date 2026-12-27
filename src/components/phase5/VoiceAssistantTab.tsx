@@ -17,8 +17,10 @@ import {
   RotateCcw,
   Loader2,
   Play,
+  ShieldCheck,
 } from 'lucide-react';
 import { p5Fetch, playPreviewTts, type Phase5AdapterStatus } from './phase5Api';
+import { VoiceEngineCaptureModal } from '../voice-engine/VoiceEngineCaptureModal';
 
 interface VoiceAssistantTabProps {
   onNotify: (msg: string, isError?: boolean) => void;
@@ -43,6 +45,8 @@ export const VoiceAssistantTab: React.FC<VoiceAssistantTabProps> = ({ onNotify }
   const [micLevel, setMicLevel] = useState(0);
   const [adapters, setAdapters] = useState<Phase5AdapterStatus | null>(null);
   const [history, setHistory] = useState<{ user: string; assistant: string; time: string }[]>([]);
+  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [contributeOpen, setContributeOpen] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -136,6 +140,7 @@ export const VoiceAssistantTab: React.FC<VoiceAssistantTabProps> = ({ onNotify }
       };
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        setCapturedBlob(blob);
         if (audioUrl) URL.revokeObjectURL(audioUrl);
         setAudioUrl(URL.createObjectURL(blob));
         cleanupAudio();
@@ -275,11 +280,20 @@ export const VoiceAssistantTab: React.FC<VoiceAssistantTabProps> = ({ onNotify }
           {(phase === 'review' || phase === 'answered' || phase === 'error') && (
             <div className="w-full max-w-xl mt-6 space-y-3">
               {audioUrl && (
-                <div className="rounded-2xl bg-white/90 dark:bg-[#162943] border border-[#DCEEF9] dark:border-[#243E5F] px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="rounded-2xl bg-white/90 dark:bg-[#162943] border border-[#DCEEF9] dark:border-[#243E5F] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs font-medium text-[#2A4258] dark:text-[#CFE5FA] inline-flex items-center gap-1.5">
-                    <Play size={13} className="text-[#32A0F2]" /> Captured clip ({seconds}s)
+                    <Play size={13} className="text-[#32A0F2]" /> Private clip ({seconds}s)
                   </span>
-                  <audio src={audioUrl} controls className="h-8 max-w-[240px]" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <audio src={audioUrl} controls className="h-8 max-w-[200px]" />
+                    <button
+                      type="button"
+                      onClick={() => setContributeOpen(true)}
+                      className="px-3 py-1.5 rounded-xl bg-[#D8EAD7] hover:bg-[#CDE4CB] text-[#1F2A1F] text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <ShieldCheck size={12} /> Contribute clip
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -423,6 +437,17 @@ export const VoiceAssistantTab: React.FC<VoiceAssistantTabProps> = ({ onNotify }
           ))}
         </section>
       )}
+
+      <VoiceEngineCaptureModal
+        open={contributeOpen}
+        onClose={() => setContributeOpen(false)}
+        sourceModule="VOICE_ASSISTANT"
+        title="Opt in to contribute this Voice Assistant clip"
+        initialTranscript={transcript}
+        existingBlob={capturedBlob}
+        existingDurationSec={seconds}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

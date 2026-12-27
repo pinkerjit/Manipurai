@@ -60,6 +60,7 @@ export interface ExistingSentenceCandidate {
   id: string;
   code: string;
   text: string;
+  meitei?: string;
   translation: string;
   dialect: string;
   status: string;
@@ -75,11 +76,13 @@ export interface AudioFingerprint {
   rmsEnergy: number;
   silenceRatio: number;
   noiseFloorDb: number;
+  clippingDetected?: boolean;
   zeroCrossingRate: number;
   spectralBands: number[]; // 16-band normalized energy histogram
   associatedText: string;
   normalizedText: string;
   speakerCode: string;
+  contributionCode?: string;
   dialect: string;
 }
 
@@ -438,6 +441,7 @@ export function identifyWordContribution(params: WordIdentificationParams): Word
 
 export interface SentenceIdentificationParams {
   sentenceText: string;
+  sentenceMeitei?: string;
   sentenceTranslation?: string;
   dialect?: string;
   existingSentences: ExistingSentenceCandidate[];
@@ -447,6 +451,7 @@ export interface SentenceIdentificationParams {
 
 export function identifySentenceContribution(params: SentenceIdentificationParams): SentenceIdentificationResult {
   const normSent = normalizeManipuriTextForIdentification(params.sentenceText || '');
+  const normSentMei = normalizeManipuriTextForIdentification(params.sentenceMeitei || '');
   const normTrans = normalizeManipuriTextForIdentification(params.sentenceTranslation || '');
   const dialect = (params.dialect || 'Imphal Central Standard').trim();
 
@@ -469,7 +474,9 @@ export function identifySentenceContribution(params: SentenceIdentificationParam
     };
   }
 
-  if (!normSent || normSent.split(/\s+/).length < 2) {
+  const hasValidRoman = normSent.length > 0 && normSent.split(/\s+/).length >= 2;
+  const hasValidMeitei = normSentMei.length >= 4;
+  if (!hasValidRoman && !hasValidMeitei) {
     return makeSentence('NEW SENTENCE', 0, null, null, false, 'Sentence too short or empty.');
   }
 
@@ -485,14 +492,20 @@ export function identifySentenceContribution(params: SentenceIdentificationParam
 
   for (const cand of allCandidates) {
     const candText = normalizeManipuriTextForIdentification(cand.text);
-    if (!candText) continue;
+    const candMei = normalizeManipuriTextForIdentification(cand.meitei || '');
+    if (!candText && !candMei) continue;
 
-    const exact = normSent === candText;
+    const exactRom = hasValidRoman && candText ? normSent === candText : false;
+    const exactMei = hasValidMeitei && candMei ? normSentMei === candMei : false;
+    const exact = exactRom || exactMei;
+
     let sim = 0;
     if (exact) {
       sim = 1.0;
     } else {
-      sim = calculateTextSimilarity(normSent, candText);
+      const romSim = normSent && candText ? calculateTextSimilarity(normSent, candText) : 0;
+      const meiSim = normSentMei && candMei ? calculateTextSimilarity(normSentMei, candMei) : 0;
+      sim = Math.max(romSim, meiSim);
     }
 
     if (sim > highestSim) {
@@ -592,7 +605,8 @@ export interface AudioFingerprintParams {
  */
 export function computeAudioFingerprint(params: AudioFingerprintParams): AudioFingerprint {
   const sha256 = crypto.createHash('sha256').update(params.buffer).digest('hex');
-  const dur = Number(Math.max(0.1, params.durationSec).toFixed(2));
+  const rawDur = Number(params.durationSec);
+  const dur = Number.isFinite(rawDur) && rawDur > 0 ? Number(rawDur.toFixed(2)) : 0;
   const sampleRate = params.sampleRateHz || 16000;
   const fileSizeBytes = params.buffer.byteLength;
   const silence = Number((params.silenceRatio ?? 0.15).toFixed(3));
@@ -634,6 +648,7 @@ export function computeAudioFingerprint(params: AudioFingerprintParams): AudioFi
     rmsEnergy: rms,
     silenceRatio: silence,
     noiseFloorDb: noiseFloor,
+    clippingDetected: Boolean(params.clippingDetected),
     zeroCrossingRate: zcr,
     spectralBands: bands,
     associatedText: params.associatedText || '',
@@ -702,15 +717,31 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
     };
   }
 
-  // 1. Basic Audio Quality Checks
-  if (fp.durationSec < 0.2 || fp.durationSec > 120 || fp.silenceRatio > 0.65 || fp.noiseFloorDb > -20) {
+  // 1. Basic Audio Quality & Validity Checks (empty/invalid file, duration, silence, noise, clipping)
+  if (
+    fp.fileSizeBytes <= 0 ||
+    !Number.isFinite(fp.durationSec) ||
+    fp.durationSec < 0.2 ||
+    fp.durationSec > 120 ||
+    fp.silenceRatio > 0.65 ||
+    fp.noiseFloorDb > -20 ||
+    fp.clippingDetected === true
+  ) {
+    const reasons: string[] = [];
+    if (fp.fileSizeBytes <= 0) reasons.push('invalid or empty audio file (0 bytes)');
+    if (!Number.isFinite(fp.durationSec) || fp.durationSec < 0.2 || fp.durationSec > 120) {
+      reasons.push(`invalid duration ${fp.durationSec}s`);
+    }
+    if (fp.silenceRatio > 0.65) reasons.push(`silence ${Math.round(fp.silenceRatio * 100)}%`);
+    if (fp.noiseFloorDb > -20) reasons.push(`high noise floor ${fp.noiseFloorDb} dB`);
+    if (fp.clippingDetected) reasons.push('audio clipping detected');
     return makeAudio(
       'AUDIO NEEDS REVIEW',
       0,
       false,
       40,
       null,
-      `Audio duration (${fp.durationSec}s), silence ratio (${Math.round(fp.silenceRatio * 100)}%), or noise level (${fp.noiseFloorDb} dB) requires human reviewer inspection.`
+      `Audio quality check flagged (${reasons.join(', ')}). Requires human reviewer inspection.`
     );
   }
 
@@ -725,12 +756,13 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
       true,
       90,
       {
+        contributionCode: exactChecksumMatch.contributionCode,
         speakerCode: exactChecksumMatch.speakerCode,
         dialect: exactChecksumMatch.dialect,
         durationSec: exactChecksumMatch.durationSec,
         sha256: exactChecksumMatch.sha256,
       },
-      'Identical audio recording detected (exact SHA-256 match with an earlier contribution). Duplicate submissions earn 0 points.'
+      'Identical audio recording detected (exact SHA-256 checksum match with an earlier contribution). Duplicate files earn 0 points.'
     );
   }
 
@@ -755,7 +787,7 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
     const thisDialect = params.dialect || fp.dialect || 'Imphal Central Standard';
     const isDiffDialect = thisDialect.toLowerCase() !== candDialect.toLowerCase();
 
-    // Check if it's an identical perceptual recording
+    // Check if it's a near-identical perceptual recording
     if (bestAcousticSim >= 0.96) {
       return makeAudio(
         'POSSIBLE SIMILAR AUDIO',
@@ -763,11 +795,13 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
         false,
         85,
         {
+          contributionCode: matchingSameTextRecord.contributionCode,
           speakerCode: matchingSameTextRecord.speakerCode,
           dialect: matchingSameTextRecord.dialect,
           durationSec: matchingSameTextRecord.durationSec,
+          sha256: matchingSameTextRecord.sha256,
         },
-        `Near-identical audio acoustic signature (${Math.round(bestAcousticSim * 100)}%) to existing recording for "${normText}". Flagged for reviewer inspection.`
+        `Near-identical acoustic signature (${Math.round(bestAcousticSim * 100)}%) to an existing recording for "${normText}". Flagged for reviewer inspection (does not establish speaker identity).`
       );
     }
 
@@ -778,10 +812,12 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
         false,
         92,
         {
+          contributionCode: matchingSameTextRecord.contributionCode,
           speakerCode: matchingSameTextRecord.speakerCode,
           dialect: matchingSameTextRecord.dialect,
+          durationSec: matchingSameTextRecord.durationSec,
         },
-        `Authentic regional pronunciation recorded in "${thisDialect}" for existing word/sentence "${normText}". Eligible for dialect audio contribution reward.`
+        `New regional pronunciation recording in "${thisDialect}" for existing word/sentence "${normText}". Eligible for dialect audio contribution reward (fingerprint does not identify real-world speakers).`
       );
     }
 
@@ -791,10 +827,12 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
       false,
       95,
       {
+        contributionCode: matchingSameTextRecord.contributionCode,
         speakerCode: matchingSameTextRecord.speakerCode,
         dialect: matchingSameTextRecord.dialect,
+        durationSec: matchingSameTextRecord.durationSec,
       },
-      `Valid new acoustic pronunciation sample for existing word/sentence "${normText}" by another speaker. Highly valuable for acoustic model training and eligible for audio reward.`
+      `New pronunciation recording for existing word/sentence "${normText}" with a distinct acoustic profile. Eligible for audio reward (audio fingerprinting does not identify real-world speakers).`
     );
   }
 
@@ -812,22 +850,42 @@ export function identifyAudioContribution(params: AudioIdentificationParams): Au
 // 5. CONTRIBUTION DECISION ENGINE
 // ---------------------------------------------------------------------------
 
+export interface ContributionRewardRates {
+  newWordPoints?: number;
+  wordAudioBonusPoints?: number;
+  wordAudioOnlyPoints?: number;
+  newSentencePoints?: number;
+  sentenceAudioBonusPoints?: number;
+  sentenceAudioOnlyPoints?: number;
+  dialectVariationPoints?: number;
+}
+
 export interface ContributionDecisionInput {
   wordEnglish?: string;
   wordRomanized?: string;
   wordMeitei?: string;
   meaning?: string;
   sentenceText?: string;
+  sentenceMeitei?: string;
   sentenceTranslation?: string;
   dialect?: string;
   hasAudio: boolean;
   wordResult?: WordIdentificationResult | null;
   sentenceResult?: SentenceIdentificationResult | null;
   audioResult?: AudioIdentificationResult | null;
+  rewardRates?: ContributionRewardRates;
 }
 
 export function makeContributionDecision(input: ContributionDecisionInput): ContributionDecisionResult {
-  const reasons: string[] = [];
+  const rates = {
+    newWord: input.rewardRates?.newWordPoints ?? 10,
+    wordAudioBonus: input.rewardRates?.wordAudioBonusPoints ?? 10,
+    wordAudioOnly: input.rewardRates?.wordAudioOnlyPoints ?? 10,
+    newSentence: input.rewardRates?.newSentencePoints ?? 15,
+    sentenceAudioBonus: input.rewardRates?.sentenceAudioBonusPoints ?? 15,
+    sentenceAudioOnly: input.rewardRates?.sentenceAudioOnlyPoints ?? 15,
+    dialectVariation: input.rewardRates?.dialectVariationPoints ?? 10,
+  };
   const hasAudio = Boolean(input.hasAudio);
   const wordRes = input.wordResult || null;
   const sentRes = input.sentenceResult || null;
@@ -835,8 +893,9 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
 
   const isSentence = Boolean(
     (input.sentenceText && input.sentenceText.trim().length > 0) ||
+    (input.sentenceMeitei && input.sentenceMeitei.trim().length > 0) ||
     (sentRes && sentRes.status !== 'NEW SENTENCE' && sentRes.matchedSentence) ||
-    ((input.wordRomanized || input.wordEnglish || '').split(/\s+/).length >= 3)
+    ((input.wordRomanized || input.wordEnglish || '').trim().split(/\s+/).filter(Boolean).length >= 3)
   );
 
   // Incomplete submission check
@@ -844,7 +903,8 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     input.wordRomanized?.trim() ||
     input.wordMeitei?.trim() ||
     input.wordEnglish?.trim() ||
-    input.sentenceText?.trim()
+    input.sentenceText?.trim() ||
+    input.sentenceMeitei?.trim()
   );
 
   function pack(res: Omit<ContributionDecisionResult, 'combinedStatus'>): ContributionDecisionResult {
@@ -852,7 +912,11 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     if (isSentence) {
       const sCode = sentRes?.statusCode || 'NEW_SENTENCE';
       const aCode = audioRes?.statusCode;
-      combined = aCode ? `${sCode} + ${aCode}` : sCode;
+      if (sCode === 'DIALECT_VARIATION') {
+        combined = aCode ? `EXISTING_SENTENCE + DIALECT_VARIATION + ${aCode}` : 'EXISTING_SENTENCE + DIALECT_VARIATION';
+      } else {
+        combined = aCode ? `${sCode} + ${aCode}` : sCode;
+      }
     } else {
       const wCode = wordRes?.statusCode || 'NEW_WORD';
       const aCode = audioRes?.statusCode;
@@ -884,8 +948,40 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     });
   }
 
-  // Exact Audio Duplicate Check
+  if (!hasText && !hasAudio) {
+    return pack({
+      decisionStatus: 'INCOMPLETE_SUBMISSION',
+      detectedCategory: 'INCOMPLETE_SUBMISSION',
+      proposedRewardPoints: 0,
+      isDuplicate: false,
+      requiresReview: false,
+      wordResult: wordRes,
+      sentenceResult: sentRes,
+      audioResult: audioRes,
+      matchingEntitySummary: null,
+      explanation: 'Enter a word, sentence, meaning, or attach a pronunciation recording to check contribution eligibility.',
+      reasons: ['Missing text and audio'],
+    });
+  }
+
+  // Exact Audio Duplicate Check (blocks double rewards for identical files)
   if (audioRes?.status === 'EXACT AUDIO DUPLICATE') {
+    const dupSummary = wordRes?.matchedEntry ? {
+      id: wordRes.matchedEntry.id,
+      code: wordRes.matchedEntry.code,
+      title: wordRes.matchedEntry.romanized || wordRes.matchedEntry.meitei,
+      subtitle: wordRes.matchedEntry.english || wordRes.matchedEntry.meaning,
+      dialect: wordRes.matchedEntry.dialect,
+      source: wordRes.matchedEntry.source,
+    } : (sentRes?.matchedSentence ? {
+      id: sentRes.matchedSentence.id,
+      code: sentRes.matchedSentence.code,
+      title: sentRes.matchedSentence.text,
+      subtitle: sentRes.matchedSentence.translation,
+      dialect: sentRes.matchedSentence.dialect,
+      source: sentRes.matchedSentence.source,
+    } : null);
+
     return pack({
       decisionStatus: 'DUPLICATE_REJECTED',
       detectedCategory: isSentence ? 'SENTENCE_WITH_AUDIO' : 'WORD_WITH_AUDIO',
@@ -895,15 +991,8 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
       wordResult: wordRes,
       sentenceResult: sentRes,
       audioResult: audioRes,
-      matchingEntitySummary: wordRes?.matchedEntry ? {
-        id: wordRes.matchedEntry.id,
-        code: wordRes.matchedEntry.code,
-        title: wordRes.matchedEntry.romanized || wordRes.matchedEntry.meitei,
-        subtitle: wordRes.matchedEntry.english || wordRes.matchedEntry.meaning,
-        dialect: wordRes.matchedEntry.dialect,
-        source: wordRes.matchedEntry.source,
-      } : null,
-      explanation: 'Exact audio duplicate detected. Previously submitted recording cannot be rewarded again.',
+      matchingEntitySummary: dupSummary,
+      explanation: 'Exact audio duplicate detected (identical SHA-256 checksum). Previously submitted recording cannot be rewarded twice.',
       reasons: ['Identical audio file checksum'],
     });
   }
@@ -939,20 +1028,20 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
       return pack({
         decisionStatus: 'ELIGIBLE_ADDITIONAL_AUDIO',
         detectedCategory: 'SENTENCE_WITH_AUDIO',
-        proposedRewardPoints: 15,
+        proposedRewardPoints: rates.sentenceAudioOnly,
         isDuplicate: false,
         requiresReview: true,
         wordResult: null,
         sentenceResult: sentRes,
         audioResult: audioRes,
         matchingEntitySummary: sentSummary,
-        explanation: `Sentence matches existing entry ${sentRes.matchedSentence?.code}. Eligible for sentence pronunciation audio reward (15 points).`,
+        explanation: `Sentence matches existing entry ${sentRes.matchedSentence?.code}. Eligible for sentence pronunciation audio reward (${rates.sentenceAudioOnly} points).`,
         reasons: ['Additional voice recording for existing sentence'],
       });
     }
 
     if (sentRes.status === 'EXISTING SENTENCE WITH NEW TRANSLATION') {
-      const pts = hasAudio ? 30 : 15;
+      const pts = hasAudio ? rates.newSentence + rates.sentenceAudioBonus : rates.newSentence;
       return pack({
         decisionStatus: 'ELIGIBLE_NEW_TRANSLATION',
         detectedCategory: hasAudio ? 'SENTENCE_WITH_AUDIO_AND_TRANSLATION' : 'SENTENCE_ONLY',
@@ -969,7 +1058,7 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     }
 
     if (sentRes.status === 'EXISTING SENTENCE WITH DIALECT VARIATION') {
-      const pts = hasAudio ? 30 : 15;
+      const pts = hasAudio ? rates.newSentence + rates.sentenceAudioBonus : rates.newSentence;
       return pack({
         decisionStatus: 'ELIGIBLE_DIALECT_VARIATION',
         detectedCategory: hasAudio ? 'SENTENCE_WITH_AUDIO' : 'SENTENCE_ONLY',
@@ -986,10 +1075,11 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     }
 
     if (sentRes.status === 'POSSIBLE DUPLICATE') {
+      const pts = hasAudio ? rates.newSentence + rates.sentenceAudioBonus : rates.newSentence;
       return pack({
         decisionStatus: 'NEEDS_ADMIN_REVIEW',
         detectedCategory: hasAudio ? 'SENTENCE_WITH_AUDIO' : 'SENTENCE_ONLY',
-        proposedRewardPoints: hasAudio ? 30 : 15,
+        proposedRewardPoints: pts,
         isDuplicate: false,
         requiresReview: true,
         wordResult: null,
@@ -1002,7 +1092,7 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
     }
 
     // Default New Sentence
-    const pts = hasAudio ? 30 : 15;
+    const pts = hasAudio ? rates.newSentence + rates.sentenceAudioBonus : rates.newSentence;
     return pack({
       decisionStatus: hasAudio ? 'ELIGIBLE_NEW_SENTENCE_WITH_AUDIO' : 'ELIGIBLE_NEW_SENTENCE',
       detectedCategory: hasAudio ? 'SENTENCE_WITH_AUDIO_AND_TRANSLATION' : 'SENTENCE_ONLY',
@@ -1044,25 +1134,24 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
         reasons: ['Exact dictionary entry match'],
       });
     } else {
-      // Existing word + new pronunciation recording = eligible for additional pronunciation contribution reward
       return pack({
         decisionStatus: 'ELIGIBLE_ADDITIONAL_AUDIO',
         detectedCategory: 'WORD_WITH_AUDIO',
-        proposedRewardPoints: 10,
+        proposedRewardPoints: rates.wordAudioOnly,
         isDuplicate: false,
         requiresReview: true,
         wordResult: wordRes,
         sentenceResult: null,
         audioResult: audioRes,
         matchingEntitySummary: wordSummary,
-        explanation: `Word exists in dictionary (${wordRes.matchedEntry?.code}). Eligible for additional pronunciation audio reward (10 points).`,
+        explanation: `Word exists in dictionary (${wordRes.matchedEntry?.code}). Eligible for additional pronunciation audio reward (${rates.wordAudioOnly} points).`,
         reasons: ['Additional pronunciation audio contribution for existing word'],
       });
     }
   }
 
   if (wordRes?.status === 'EXISTING WORD WITH NEW MEANING') {
-    const pts = hasAudio ? 20 : 10;
+    const pts = hasAudio ? rates.newWord + rates.wordAudioBonus : rates.newWord;
     return pack({
       decisionStatus: 'ELIGIBLE_NEW_MEANING',
       detectedCategory: hasAudio ? 'WORD_WITH_AUDIO_AND_TRANSLATION' : 'WORD_ONLY',
@@ -1079,7 +1168,7 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
   }
 
   if (wordRes?.status === 'EXISTING WORD WITH NEW DIALECT VARIANT') {
-    const pts = hasAudio ? 20 : 10;
+    const pts = hasAudio ? rates.dialectVariation + rates.wordAudioBonus : rates.dialectVariation;
     return pack({
       decisionStatus: 'ELIGIBLE_DIALECT_VARIATION',
       detectedCategory: hasAudio ? 'WORD_WITH_AUDIO' : 'DIALECT_VARIATION',
@@ -1096,10 +1185,11 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
   }
 
   if (wordRes?.status === 'POSSIBLE DUPLICATE') {
+    const pts = hasAudio ? rates.newWord + rates.wordAudioBonus : rates.newWord;
     return pack({
       decisionStatus: 'NEEDS_ADMIN_REVIEW',
       detectedCategory: hasAudio ? 'WORD_WITH_AUDIO' : 'WORD_ONLY',
-      proposedRewardPoints: hasAudio ? 20 : 10,
+      proposedRewardPoints: pts,
       isDuplicate: false,
       requiresReview: true,
       wordResult: wordRes,
@@ -1112,7 +1202,7 @@ export function makeContributionDecision(input: ContributionDecisionInput): Cont
   }
 
   // Default: Brand new word
-  const pts = hasAudio ? 20 : 10;
+  const pts = hasAudio ? rates.newWord + rates.wordAudioBonus : rates.newWord;
   return pack({
     decisionStatus: hasAudio ? 'ELIGIBLE_NEW_WORD_WITH_AUDIO' : 'ELIGIBLE_NEW_WORD',
     detectedCategory: hasAudio ? 'WORD_WITH_AUDIO_AND_TRANSLATION' : 'WORD_ONLY',

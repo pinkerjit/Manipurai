@@ -14,22 +14,27 @@ export async function initIdentificationTables(): Promise<void> {
     // 6. Seed sentences table if empty
     const checkSentences = await db.execute(sql`SELECT count(*) as count FROM sentences;`);
     const count = Number(checkSentences.rows[0]?.count || 0);
-    if (count === 0 && initialSentences?.length > 0) {
+    if (initialSentences?.length > 0) {
       for (const s of initialSentences) {
         await db.execute(sql`
           INSERT INTO sentences (sentence_code, sentence_text, sentence_meitei, english_translation, dialect, status)
           VALUES (
             ${s.id || `SENT-${Date.now()}`},
-            ${s.sentenceRomanized || s.sentenceMeitei || ''},
-            ${s.sentenceMeitei || ''},
+            ${s.romanized || s.meiteiMayek || ''},
+            ${s.meiteiMayek || ''},
             ${s.english || ''},
             ${s.dialect || 'Imphal Central Standard'},
             'approved'
           )
-          ON CONFLICT (sentence_code) DO NOTHING;
+          ON CONFLICT (sentence_code) DO UPDATE SET
+            sentence_text = CASE WHEN sentences.sentence_text = '' THEN EXCLUDED.sentence_text ELSE sentences.sentence_text END,
+            sentence_meitei = CASE WHEN sentences.sentence_meitei = '' THEN EXCLUDED.sentence_meitei ELSE sentences.sentence_meitei END,
+            english_translation = CASE WHEN sentences.english_translation = '' THEN EXCLUDED.english_translation ELSE sentences.english_translation END;
         `);
       }
-      console.log(`[DB] Seeded ${initialSentences.length} corpus sentences.`);
+      if (count === 0) {
+        console.log(`[DB] Seeded ${initialSentences.length} corpus sentences.`);
+      }
     }
 
     console.log('[DB] Identification tables, columns, and indexes verified successfully.');

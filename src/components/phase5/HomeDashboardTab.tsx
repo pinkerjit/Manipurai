@@ -164,18 +164,18 @@ export const HomeDashboardTab: React.FC<HomeDashboardTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Main Hero Card — Airy Sky-Blue Glowing Orb + Greeting + Tools + Pill Composer */}
-      <section className="relative overflow-hidden rounded-[36px] border border-white/90 dark:border-[#213652] bg-gradient-to-b from-[#CBEBFF] via-[#E9F7FF] to-[#FFFFFF] dark:from-[#0E223B] dark:via-[#11243E] dark:to-[#0F1B2E] px-6 py-10 sm:py-14 text-center shadow-[0_20px_54px_-22px_rgba(48,145,219,0.28)]">
+      {/* Main Hero Card — Theme-Aware Luminous Orb + Greeting + Tools + Pill Composer */}
+      <section className="relative overflow-hidden rounded-[36px] border sayol-hero-surface px-6 py-10 sm:py-14 text-center shadow-[0_20px_54px_-22px_rgba(31,42,31,0.14)]">
         {/* Soft luminous background halo */}
-        <div className="pointer-events-none absolute left-1/2 top-16 -translate-x-1/2 w-[320px] h-[320px] rounded-full bg-[#9BDFFF]/35 dark:bg-[#38BDF8]/18 blur-3xl" />
+        <div className="pointer-events-none absolute left-1/2 top-16 -translate-x-1/2 w-[320px] h-[320px] rounded-full sayol-orb-halo blur-3xl" />
 
-        {/* Signature Frosted Sky-Blue Orb */}
-        <div className="relative mx-auto mb-7 w-36 h-36 sm:w-44 sm:h-44 rounded-full sky-orb border border-white/95 dark:border-[#7ED0FF]/35 flex items-center justify-center">
-          <SparkleEmblem className="w-16 h-16 sm:w-20 sm:h-20 drop-shadow-[0_4px_16px_rgba(59,166,247,0.3)]" />
+        {/* Signature Frosted Glowing Orb */}
+        <div className="relative mx-auto mb-7 w-36 h-36 sm:w-44 sm:h-44 rounded-full sky-orb border border-white/95 dark:border-white/25 flex items-center justify-center">
+          <SparkleEmblem className="w-16 h-16 sm:w-20 sm:h-20 drop-shadow-[0_4px_16px_rgba(31,42,31,0.22)]" />
         </div>
 
-        <h1 className="relative text-2xl sm:text-4xl font-semibold tracking-tight text-[#142333] dark:text-[#F0F8FF] max-w-xl mx-auto leading-tight [text-wrap:balance]">
-          <span className="text-[#5C738A] dark:text-[#96B8D6] font-normal">Hi {firstName},</span>{' '}
+        <h1 className="relative text-2xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)] max-w-xl mx-auto leading-tight [text-wrap:balance]">
+          <span className="text-[var(--text-secondary)] font-normal">Hi {firstName},</span>{' '}
           what can I do for you now?
         </h1>
 
@@ -183,9 +183,9 @@ export const HomeDashboardTab: React.FC<HomeDashboardTabProps> = ({
         <div className="relative mt-5 flex flex-col items-center gap-3">
           <button
             onClick={() => setShowTools(v => !v)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/95 dark:bg-[#162842] border border-[#DCEEF9] dark:border-[#243B59] text-xs font-semibold text-[#1E3348] dark:text-[#E5F2FF] shadow-[0_6px_18px_-8px_rgba(48,145,219,0.22)] hover:shadow-md transition-all"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/95 dark:bg-[#182018] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] shadow-xs hover:shadow-md transition-all"
           >
-            <Wrench size={13} className="text-[#49B5FF]" />
+            <Wrench size={13} style={{ color: 'var(--accent-solid)' }} />
             <span>Tools</span>
           </button>
 
@@ -241,7 +241,7 @@ export const HomeDashboardTab: React.FC<HomeDashboardTabProps> = ({
             <button
               type="submit"
               aria-label="Send message"
-              className="w-10 h-10 rounded-full bg-gradient-to-br from-[#6ACAFF] to-[#36A2F5] text-white flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(54,162,245,0.65)] hover:opacity-95 transition-opacity shrink-0"
+              className="w-10 h-10 rounded-full sayol-active-pill flex items-center justify-center shadow-sm hover:opacity-95 transition-opacity shrink-0"
             >
               <Send size={16} className="-ml-0.5" />
             </button>
@@ -333,23 +333,23 @@ export const HomeDashboardTab: React.FC<HomeDashboardTabProps> = ({
       </section>
 
       {/* Clean Learning Summary Strip */}
-      <section className="rounded-[28px] bg-white/92 dark:bg-[#142238] border border-white dark:border-[#213652] p-5 sm:px-7 shadow-[0_10px_28px_-14px_rgba(48,145,219,0.16)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="rounded-[28px] glass-card p-5 sm:px-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
-          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#64CBFF] to-[#32A0F2] text-white flex items-center justify-center shrink-0 shadow-sm">
+          <div className="w-11 h-11 rounded-full sayol-active-pill flex items-center justify-center shrink-0 shadow-sm">
             <Sparkles size={19} />
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-bold text-[#142333] dark:text-[#F0F8FF]">
+            <div className="text-sm font-bold text-[var(--text-primary)]">
               Continue learning Manipuri
             </div>
-            <div className="text-xs text-[#6A849E] dark:text-[#8FB0CE] tabular-nums">
+            <div className="text-xs text-[var(--text-secondary)] tabular-nums">
               {data?.learningStats.totalXp ?? 0} XP · {data?.learningStats.completedLessons ?? 0} lessons completed · {data?.savedVocabularyCount ?? 0} saved words
             </div>
           </div>
         </div>
         <button
           onClick={() => onNavigate('learn')}
-          className="px-5 py-2.5 rounded-full bg-[#EDF8FF] dark:bg-[#1D3554] hover:bg-[#DCF1FF] text-[#1E7FD0] dark:text-[#8ED6FF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+          className="px-5 py-2.5 rounded-full sayol-accent-badge hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
         >
           <span>Open lessons</span>
           <ChevronRight size={14} />

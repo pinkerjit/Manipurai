@@ -44,6 +44,7 @@ import {
   type ExistingWordCandidate,
   type ExistingSentenceCandidate,
   type AudioFingerprint,
+  type ContributionRewardRates,
 } from './contributionIdentificationEngine.ts';
 import { initIdentificationTables } from './initIdentificationTables.ts';
 import { getOrCreateDbUser, getUserPrimaryRole } from '../db/studioQueries.ts';
@@ -391,6 +392,24 @@ export function createRewardsRouter(): express.Router {
     }
   });
 
+  function extractRewardRates(rulesList: typeof contributionPointsRules.$inferSelect[]): ContributionRewardRates {
+    const find = (key: string) => rulesList.find(r => r.ruleKey === key && r.isActive);
+    const wordRule = find('word_romanized') || find('word_meitei');
+    const wordAudioRule = find('word_audio');
+    const sentRule = find('sentence');
+    const sentAudioRule = find('sentence_audio');
+    const dialectRule = find('dialect_variation');
+    return {
+      newWordPoints: wordRule?.basePoints ?? 10,
+      wordAudioBonusPoints: wordRule?.audioBonusPoints ?? 10,
+      wordAudioOnlyPoints: wordAudioRule?.basePoints ?? 10,
+      newSentencePoints: sentRule?.basePoints ?? 15,
+      sentenceAudioBonusPoints: sentRule?.audioBonusPoints ?? 15,
+      sentenceAudioOnlyPoints: sentAudioRule?.basePoints ?? 15,
+      dialectVariationPoints: dialectRule?.basePoints ?? 10,
+    };
+  }
+
   async function loadIdentificationCandidates() {
     const dictRows = await db
       .select({
@@ -406,7 +425,7 @@ export function createRewardsRouter(): express.Router {
       .from(dictionaryEntries)
       .limit(500);
 
-    const pendingContribs = await db
+    const contribRows = await db
       .select({
         id: contributions.id,
         code: contributions.contributionCode,
@@ -414,12 +433,17 @@ export function createRewardsRouter(): express.Router {
         meitei: contributions.wordMeitei,
         english: contributions.wordEnglish,
         meaning: contributions.meaning,
+        sentenceText: contributions.sentenceText,
+        sentenceTranslation: contributions.sentenceTranslation,
         dialect: contributions.dialect,
         status: contributions.status,
       })
       .from(contributions)
-      .where(eq(contributions.status, 'pending'))
-      .limit(300);
+      .orderBy(desc(contributions.createdAt))
+      .limit(500);
+
+    const pendingContribs = contribRows.filter(c => c.status === 'pending' || c.status === 'under_review');
+    const archivedContribs = contribRows.filter(c => c.status === 'rejected' || c.status === 'duplicate');
 
     const existingWordCandidates: ExistingWordCandidate[] = [
       ...dictRows.map(d => ({
@@ -433,17 +457,32 @@ export function createRewardsRouter(): express.Router {
         status: d.status,
         source: 'approved_dictionary' as const,
       })),
-      ...pendingContribs.map(p => ({
-        id: String(p.id),
-        code: p.code,
-        romanized: p.romanized,
-        meitei: p.meitei,
-        english: p.english,
-        meaning: p.meaning,
-        dialect: p.dialect,
-        status: p.status,
-        source: 'pending_contribution' as const,
-      })),
+      ...pendingContribs
+        .filter(p => !p.sentenceText && (p.romanized || p.meitei))
+        .map(p => ({
+          id: String(p.id),
+          code: p.code,
+          romanized: p.romanized,
+          meitei: p.meitei,
+          english: p.english,
+          meaning: p.meaning,
+          dialect: p.dialect,
+          status: p.status,
+          source: 'pending_contribution' as const,
+        })),
+      ...archivedContribs
+        .filter(a => !a.sentenceText && (a.romanized || a.meitei))
+        .map(a => ({
+          id: String(a.id),
+          code: a.code,
+          romanized: a.romanized,
+          meitei: a.meitei,
+          english: a.english,
+          meaning: a.meaning,
+          dialect: a.dialect,
+          status: a.status,
+          source: 'archived_record' as const,
+        })),
     ];
 
     const sentenceRows = await db
@@ -451,6 +490,7 @@ export function createRewardsRouter(): express.Router {
         id: sentences.id,
         code: sentences.sentenceCode,
         text: sentences.sentenceText,
+        meitei: sentences.sentenceMeitei,
         translation: sentences.englishTranslation,
         dialect: sentences.dialect,
         status: sentences.status,
@@ -458,57 +498,77 @@ export function createRewardsRouter(): express.Router {
       .from(sentences)
       .limit(500);
 
-    const pendingSentences = await db
-      .select({
-        id: contributions.id,
-        code: contributions.contributionCode,
-        text: contributions.sentenceText,
-        translation: contributions.sentenceTranslation,
-        dialect: contributions.dialect,
-        status: contributions.status,
-      })
-      .from(contributions)
-      .where(and(eq(contributions.status, 'pending'), sql`length(sentence_text) > 3`))
-      .limit(300);
-
     const existingSentenceCandidates: ExistingSentenceCandidate[] = [
       ...sentenceRows.map(s => ({
         id: String(s.id),
         code: s.code,
         text: s.text,
+        meitei: s.meitei || '',
         translation: s.translation,
         dialect: s.dialect,
         status: s.status,
         source: 'corpus_sentences' as const,
       })),
-      ...pendingSentences.map(p => ({
-        id: String(p.id),
-        code: p.code,
-        text: p.text,
-        translation: p.translation,
-        dialect: p.dialect,
-        status: p.status,
-        source: 'pending_contribution' as const,
-      })),
+      ...pendingContribs
+        .filter(p => p.sentenceText && p.sentenceText.trim().length > 3)
+        .map(p => ({
+          id: String(p.id),
+          code: p.code,
+          text: p.sentenceText,
+          meitei: p.meitei || '',
+          translation: p.sentenceTranslation,
+          dialect: p.dialect,
+          status: p.status,
+          source: 'pending_contribution' as const,
+        })),
     ];
 
-    const fpRows = await db.select().from(audioFingerprints).limit(500);
-    const existingAudioRecords: AudioFingerprint[] = fpRows.map(f => ({
-      sha256: f.sha256Checksum,
-      acousticHash: '',
-      durationSec: f.durationSec,
-      sampleRateHz: f.sampleRate,
-      fileSizeBytes: 0,
-      rmsEnergy: 0.1,
-      silenceRatio: f.silenceRatio,
-      noiseFloorDb: -35,
-      zeroCrossingRate: 0.05,
-      spectralBands: (f.acousticBands as number[]) || [],
-      associatedText: '',
-      normalizedText: '',
-      speakerCode: '',
-      dialect: 'Imphal Central Standard',
-    }));
+    const [fpRows, audioMetaRows] = await Promise.all([
+      db.select().from(audioFingerprints).orderBy(desc(audioFingerprints.createdAt)).limit(500),
+      db
+        .select({
+          id: contributionAudio.id,
+          contributionId: contributionAudio.contributionId,
+          speakerCode: contributionAudio.speakerCode,
+          fileSizeBytes: contributionAudio.fileSizeBytes,
+          noiseFloorDb: contributionAudio.noiseFloorDb,
+          clippingDetected: contributionAudio.clippingDetected,
+        })
+        .from(contributionAudio)
+        .limit(500),
+    ]);
+
+    const contribById = new Map(contribRows.map(c => [c.id, c]));
+    const audioById = new Map(audioMetaRows.map(a => [a.id, a]));
+    const audioByContribId = new Map(audioMetaRows.map(a => [a.contributionId, a]));
+
+    const existingAudioRecords: AudioFingerprint[] = fpRows.map(f => {
+      const parentContrib = f.contributionId ? contribById.get(f.contributionId) : undefined;
+      const parentAudio =
+        (f.contributionAudioId ? audioById.get(f.contributionAudioId) : undefined) ||
+        (f.contributionId ? audioByContribId.get(f.contributionId) : undefined);
+      const assocText = parentContrib
+        ? parentContrib.sentenceText || parentContrib.romanized || parentContrib.meitei || ''
+        : '';
+      return {
+        sha256: f.sha256Checksum,
+        acousticHash: '',
+        durationSec: f.durationSec,
+        sampleRateHz: f.sampleRate,
+        fileSizeBytes: parentAudio?.fileSizeBytes ?? 0,
+        rmsEnergy: -24,
+        silenceRatio: f.silenceRatio,
+        noiseFloorDb: parentAudio?.noiseFloorDb ?? -40,
+        clippingDetected: Boolean(f.clippingDetected || parentAudio?.clippingDetected),
+        zeroCrossingRate: 0.05,
+        spectralBands: (f.acousticBands as number[]) || [],
+        associatedText: assocText,
+        normalizedText: assocText.trim().toLowerCase(),
+        speakerCode: parentAudio?.speakerCode || '',
+        contributionCode: parentContrib?.code || undefined,
+        dialect: parentContrib?.dialect || 'Imphal Central Standard',
+      };
+    });
 
     return { existingWordCandidates, existingSentenceCandidates, existingAudioRecords };
   }
@@ -518,13 +578,15 @@ export function createRewardsRouter(): express.Router {
   // ========================================================================
   router.post('/rewards/contributions/identify', async (req: AuthRequest, res: Response) => {
     try {
-      await ensureRewardsSeeded();
+      const { rules, globalConfig } = await getActiveBudgetAndGlobalSettings();
+      const rewardRates = extractRewardRates(rules);
       const body = req.body || {};
       let wordRomanized = String(body.wordRomanized || '').trim();
       let wordMeitei = String(body.wordMeitei || '').trim();
       const wordEnglish = String(body.wordEnglish || '').trim();
       const meaning = String(body.meaning || '').trim();
-      const sentenceText = String(body.sentenceText || '').trim();
+      let sentenceText = String(body.sentenceText || '').trim();
+      let sentenceMeitei = String(body.sentenceMeitei || '').trim();
       const sentenceTranslation = String(body.sentenceTranslation || '').trim();
       const dialect = String(body.dialect || 'Imphal Central Standard').trim();
 
@@ -533,12 +595,18 @@ export function createRewardsRouter(): express.Router {
       } else if (wordMeitei && !wordRomanized) {
         wordRomanized = meiteiMayekToRoman(wordMeitei);
       }
+      if (sentenceText && !sentenceMeitei) {
+        sentenceMeitei = romanToMeiteiMayek(sentenceText);
+      } else if (sentenceMeitei && !sentenceText) {
+        sentenceText = meiteiMayekToRoman(sentenceMeitei);
+      }
 
       const { existingWordCandidates, existingSentenceCandidates, existingAudioRecords } =
         await loadIdentificationCandidates();
 
       // 1. Audio identification (if audio data provided)
       let audioResult = null;
+      let audioSha256Prefix: string | null = null;
       const hasAudio = Boolean(body.audioBase64 || body.audioSha256 || body.hasAudio);
 
       if (hasAudio) {
@@ -549,7 +617,10 @@ export function createRewardsRouter(): express.Router {
             rawFp = computeAudioFingerprint({
               buffer: rawBuf,
               durationSec: Number(body.audioDurationSec || 1.5),
-              associatedText: wordRomanized || sentenceText,
+              silenceRatio: body.audioSilenceRatio !== undefined ? Number(body.audioSilenceRatio) : undefined,
+              noiseFloorDb: body.audioNoiseFloorDb !== undefined ? Number(body.audioNoiseFloorDb) : undefined,
+              clippingDetected: Boolean(body.audioClippingDetected),
+              associatedText: sentenceText || wordRomanized || sentenceMeitei || wordMeitei,
               dialect,
             });
           } catch (e) {
@@ -562,22 +633,24 @@ export function createRewardsRouter(): express.Router {
             durationSec: Number(body.audioDurationSec || 1.5),
             sampleRateHz: 44100,
             fileSizeBytes: 1000,
-            rmsEnergy: 0.1,
-            silenceRatio: 0.1,
-            noiseFloorDb: -35,
+            rmsEnergy: -24,
+            silenceRatio: Number(body.audioSilenceRatio ?? 0.1),
+            noiseFloorDb: Number(body.audioNoiseFloorDb ?? -35),
+            clippingDetected: Boolean(body.audioClippingDetected),
             zeroCrossingRate: 0.05,
             spectralBands: Array(16).fill(0.1),
-            associatedText: wordRomanized || sentenceText,
-            normalizedText: wordRomanized || sentenceText,
+            associatedText: sentenceText || wordRomanized || sentenceMeitei || wordMeitei,
+            normalizedText: (sentenceText || wordRomanized || sentenceMeitei || wordMeitei).toLowerCase(),
             speakerCode: '',
             dialect,
           };
         }
 
         if (rawFp) {
+          audioSha256Prefix = rawFp.sha256.slice(0, 12);
           audioResult = identifyAudioContribution({
             fingerprint: rawFp,
-            associatedText: wordRomanized || sentenceText,
+            associatedText: sentenceText || wordRomanized || sentenceMeitei || wordMeitei,
             dialect,
             existingAudioRecords,
           });
@@ -593,41 +666,161 @@ export function createRewardsRouter(): express.Router {
         dialect,
         existingEntries: existingWordCandidates.filter(c => c.source === 'approved_dictionary'),
         pendingContributions: existingWordCandidates.filter(c => c.source === 'pending_contribution'),
+        archivedContributions: existingWordCandidates.filter(c => c.source === 'archived_record'),
       });
 
       // 3. Sentence identification
       const sentenceResult = identifySentenceContribution({
         sentenceText,
+        sentenceMeitei,
         sentenceTranslation,
         dialect,
         existingSentences: existingSentenceCandidates.filter(c => c.source === 'corpus_sentences'),
         pendingSentences: existingSentenceCandidates.filter(c => c.source === 'pending_contribution'),
       });
 
-      // 4. Combined decision
+      // 4. Combined decision using live configurable DB reward rules
       const decision = makeContributionDecision({
         wordRomanized,
         wordMeitei,
         wordEnglish,
         meaning,
         sentenceText,
+        sentenceMeitei,
         sentenceTranslation,
         dialect,
         hasAudio,
         wordResult,
         sentenceResult,
         audioResult,
+        rewardRates,
       });
 
       res.json({
         wordResult,
         sentenceResult,
         audioResult,
+        audioSha256Prefix,
         decision,
+        pointToInrRate: globalConfig.pointToInrRate,
+        rewardRates,
       });
     } catch (err) {
       console.error('[Rewards:identify]', err);
       res.status(500).json({ error: 'Identification failed.' });
+    }
+  });
+
+  // ========================================================================
+  // 2.6 SEARCH EXISTING DICTIONARY WORDS & SENTENCES (WITH AUDIO COUNTS)
+  // ========================================================================
+  router.get('/rewards/corpus/search', async (req: AuthRequest, res: Response) => {
+    try {
+      const { rules, globalConfig } = await getActiveBudgetAndGlobalSettings();
+      const rewardRates = extractRewardRates(rules);
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const typeFilter = String(req.query.type || 'all').toLowerCase();
+
+      const [dictRows, sentRows, pronRows] = await Promise.all([
+        db
+          .select({
+            id: dictionaryEntries.id,
+            code: dictionaryEntries.entryCode,
+            romanized: dictionaryEntries.wordRomanized,
+            meitei: dictionaryEntries.wordMeitei,
+            english: dictionaryEntries.wordEnglish,
+            meaning: dictionaryEntries.meaning,
+            partOfSpeech: dictionaryEntries.partOfSpeech,
+            dialect: dictionaryEntries.dialect,
+            status: dictionaryEntries.status,
+          })
+          .from(dictionaryEntries)
+          .orderBy(desc(dictionaryEntries.updatedAt))
+          .limit(200),
+        db
+          .select({
+            id: sentences.id,
+            code: sentences.sentenceCode,
+            text: sentences.sentenceText,
+            meitei: sentences.sentenceMeitei,
+            translation: sentences.englishTranslation,
+            dialect: sentences.dialect,
+            status: sentences.status,
+          })
+          .from(sentences)
+          .orderBy(desc(sentences.updatedAt))
+          .limit(200),
+        db
+          .select({
+            entryId: pronunciationRecords.entryId,
+          })
+          .from(pronunciationRecords)
+          .limit(1000),
+      ]);
+
+      const pronCountMap = new Map<number, number>();
+      for (const p of pronRows) {
+        if (p.entryId) {
+          pronCountMap.set(p.entryId, (pronCountMap.get(p.entryId) || 0) + 1);
+        }
+      }
+
+      const words = (typeFilter === 'sentences' ? [] : dictRows)
+        .filter(w => {
+          if (!q) return true;
+          return (
+            (w.romanized || '').toLowerCase().includes(q) ||
+            (w.meitei || '').toLowerCase().includes(q) ||
+            (w.english || '').toLowerCase().includes(q) ||
+            (w.meaning || '').toLowerCase().includes(q) ||
+            (w.code || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 30)
+        .map(w => ({
+          kind: 'word' as const,
+          id: String(w.id),
+          code: w.code,
+          romanized: w.romanized,
+          meitei: w.meitei,
+          english: w.english,
+          meaning: w.meaning,
+          partOfSpeech: w.partOfSpeech,
+          dialect: w.dialect,
+          audioCount: pronCountMap.get(w.id) || 0,
+        }));
+
+      const matchedSentences = (typeFilter === 'words' ? [] : sentRows)
+        .filter(s => {
+          if (!q) return true;
+          return (
+            (s.text || '').toLowerCase().includes(q) ||
+            (s.meitei || '').toLowerCase().includes(q) ||
+            (s.translation || '').toLowerCase().includes(q) ||
+            (s.code || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 30)
+        .map(s => ({
+          kind: 'sentence' as const,
+          id: String(s.id),
+          code: s.code,
+          text: s.text,
+          meitei: s.meitei || '',
+          translation: s.translation,
+          dialect: s.dialect,
+          audioCount: 0,
+        }));
+
+      res.json({
+        words,
+        sentences: matchedSentences,
+        rewardRates,
+        pointToInrRate: globalConfig.pointToInrRate,
+      });
+    } catch (err) {
+      console.error('[Rewards:corpus-search]', err);
+      res.status(500).json({ error: 'Failed to search dictionary and sentence corpus.' });
     }
   });
 
@@ -667,7 +860,8 @@ export function createRewardsRouter(): express.Router {
       let wordMeitei = String(body.wordMeitei || '').trim();
       const wordEnglish = String(body.wordEnglish || '').trim();
       const meaning = String(body.meaning || '').trim();
-      const sentenceText = String(body.sentenceText || '').trim();
+      let sentenceText = String(body.sentenceText || '').trim();
+      let sentenceMeitei = String(body.sentenceMeitei || '').trim();
       const sentenceTranslation = String(body.sentenceTranslation || '').trim();
       const partOfSpeech = String(body.partOfSpeech || 'noun').trim();
       const dialect = String(body.dialect || 'Imphal Central Standard').trim();
@@ -686,6 +880,11 @@ export function createRewardsRouter(): express.Router {
         wordMeitei = romanToMeiteiMayek(wordRomanized);
       } else if (wordMeitei && !wordRomanized) {
         wordRomanized = meiteiMayekToRoman(wordMeitei);
+      }
+      if (sentenceText && !sentenceMeitei) {
+        sentenceMeitei = romanToMeiteiMayek(sentenceText);
+      } else if (sentenceMeitei && !sentenceText) {
+        sentenceText = meiteiMayekToRoman(sentenceMeitei);
       }
 
       // Query existing dictionary entries & sentences for automated verification
@@ -866,6 +1065,7 @@ export function createRewardsRouter(): express.Router {
 
       const { existingWordCandidates, existingSentenceCandidates, existingAudioRecords } =
         await loadIdentificationCandidates();
+      const rewardRates = extractRewardRates(rules);
 
       // Audio fingerprint and identification
       let audioResult = null;
@@ -878,19 +1078,19 @@ export function createRewardsRouter(): express.Router {
           silenceRatio: processedAudio.silenceRatio,
           noiseFloorDb: processedAudio.noiseFloorDb,
           clippingDetected: processedAudio.clippingDetected,
-          associatedText: wordRomanized || sentenceText,
+          associatedText: sentenceText || wordRomanized || sentenceMeitei || wordMeitei,
           dialect,
           speakerCode: `SPK-${1000 + userId}`,
         });
         audioResult = identifyAudioContribution({
           fingerprint: computedFp,
-          associatedText: wordRomanized || sentenceText,
+          associatedText: sentenceText || wordRomanized || sentenceMeitei || wordMeitei,
           dialect,
           existingAudioRecords,
         });
       }
 
-      // Word identification
+      // Word identification (includes approved dictionary, pending, and archived records)
       const wordResult = identifyWordContribution({
         wordRomanized,
         wordMeitei,
@@ -899,33 +1099,37 @@ export function createRewardsRouter(): express.Router {
         dialect,
         existingEntries: existingWordCandidates.filter(c => c.source === 'approved_dictionary'),
         pendingContributions: existingWordCandidates.filter(c => c.source === 'pending_contribution'),
+        archivedContributions: existingWordCandidates.filter(c => c.source === 'archived_record'),
       });
 
-      // Sentence identification
+      // Sentence identification (Romanized + Meitei Mayek + translation)
       const sentenceResult = identifySentenceContribution({
         sentenceText,
+        sentenceMeitei,
         sentenceTranslation,
         dialect,
         existingSentences: existingSentenceCandidates.filter(c => c.source === 'corpus_sentences'),
         pendingSentences: existingSentenceCandidates.filter(c => c.source === 'pending_contribution'),
       });
 
-      // Combined decision & rewards
+      // Combined decision & server-side rewards from configurable DB rules
       const decision = makeContributionDecision({
         wordRomanized,
         wordMeitei,
         wordEnglish,
         meaning,
         sentenceText,
+        sentenceMeitei,
         sentenceTranslation,
         dialect,
         hasAudio: Boolean(processedAudio),
         wordResult,
         sentenceResult,
         audioResult,
+        rewardRates,
       });
 
-      const estimatedPoints = decision.proposedRewardPoints;
+      const estimatedPoints = decision.isDuplicate ? 0 : decision.proposedRewardPoints;
 
       const code = `CTB-${Date.now().toString(36).toUpperCase()}`;
       const consent = body.consent || {};
@@ -1607,19 +1811,34 @@ export function createRewardsRouter(): express.Router {
 
       const allPayouts = await db.select().from(payoutRecords).orderBy(desc(payoutRecords.executedAt));
       const allFraud = await db.select().from(fraudFlags).orderBy(desc(fraudFlags.createdAt));
+      const allFingerprints = await db.select().from(audioFingerprints).limit(500);
+      const allSimResults = await db.select().from(contributionSimilarityResults).limit(500);
+      const allDuplicates = await db.select().from(contributionDuplicates).limit(500);
       const logs = await db.select().from(rewardAuditLogs).orderBy(desc(rewardAuditLogs.createdAt)).limit(150);
 
       const userMap = new Map(allUsers.map(u => [u.id, u]));
 
-      const enrichedContribs = allContribs.map(c => ({
-        ...c,
-        contributorName: userMap.get(c.userId)?.displayName || 'Contributor',
-        contributorEmail: userMap.get(c.userId)?.email || '',
-        audio: allAudio.find(a => a.contributionId === c.id) || null,
-        consent: allConsent.find(cs => cs.contributionId === c.id) || null,
-        reviews: allReviews.filter(r => r.contributionId === c.id),
-        flags: allFraud.filter(f => f.contributionId === c.id),
-      }));
+      const enrichedContribs = allContribs.map(c => {
+        const userContribs = allContribs.filter(x => x.userId === c.userId);
+        return {
+          ...c,
+          contributorName: userMap.get(c.userId)?.displayName || 'Contributor',
+          contributorEmail: userMap.get(c.userId)?.email || '',
+          audio: allAudio.find(a => a.contributionId === c.id) || null,
+          audioFingerprint: allFingerprints.find(f => f.contributionId === c.id) || null,
+          similarityResults: allSimResults.filter(s => s.contributionId === c.id),
+          duplicates: allDuplicates.filter(d => d.contributionId === c.id),
+          contributorHistory: {
+            total: userContribs.length,
+            approved: userContribs.filter(x => x.status === 'approved').length,
+            rejected: userContribs.filter(x => x.status === 'rejected').length,
+            duplicates: userContribs.filter(x => x.status === 'duplicate').length,
+          },
+          consent: allConsent.find(cs => cs.contributionId === c.id) || null,
+          reviews: allReviews.filter(r => r.contributionId === c.id),
+          flags: allFraud.filter(f => f.contributionId === c.id),
+        };
+      });
 
       const contributorsList = allUsers.map(u => {
         const roles = allRoles.filter(r => r.userId === u.id).map(r => r.role);
@@ -1665,7 +1884,7 @@ export function createRewardsRouter(): express.Router {
     }
   });
 
-  // Admin: Review Contribution (Approve / Edit+Approve / Reject / Request Correction / Mark Duplicate)
+  // Admin: Review Contribution (Approve / Edit+Approve / Audio Only / Dialect / Merge / Reject / Request Correction / Mark Duplicate)
   router.post('/rewards/admin/reviews/:id', async (req: AuthRequest, res: Response) => {
     try {
       const actor = await requireAuthActor(req, res, 'reviewer');
@@ -1675,18 +1894,33 @@ export function createRewardsRouter(): express.Router {
       const action = String(req.body?.action || '') as
         | 'approve'
         | 'edit_and_approve'
+        | 'approve_audio_only'
+        | 'approve_dialect'
+        | 'merge'
         | 'reject'
         | 'request_correction'
         | 'mark_duplicate';
       const comment = String(req.body?.comment || '').trim();
       const publishToDictionary = req.body?.publishToDictionary !== false;
+      const allowDuplicateOverride = Boolean(req.body?.allowDuplicateOverride);
+      const mergeTargetCode = req.body?.mergeTargetCode ? String(req.body.mergeTargetCode).trim() : null;
       const edited = req.body?.editedFields || {};
       const adminOverridePoints =
-        req.body?.pointsAwarded !== undefined && req.body?.pointsAwarded !== null
-          ? Number(req.body.pointsAwarded)
+        req.body?.pointsAwarded !== undefined && req.body?.pointsAwarded !== null && req.body?.pointsAwarded !== ''
+          ? Math.max(0, Math.min(500, Math.round(Number(req.body.pointsAwarded))))
           : null;
 
-      if (!['approve', 'edit_and_approve', 'reject', 'request_correction', 'mark_duplicate'].includes(action)) {
+      const allowedActions = [
+        'approve',
+        'edit_and_approve',
+        'approve_audio_only',
+        'approve_dialect',
+        'merge',
+        'reject',
+        'request_correction',
+        'mark_duplicate',
+      ];
+      if (!allowedActions.includes(action)) {
         return res.status(400).json({ error: 'Invalid review action.' });
       }
       if ((action === 'reject' || action === 'request_correction') && comment.length < 3) {
@@ -1694,6 +1928,7 @@ export function createRewardsRouter(): express.Router {
       }
 
       const { rules } = await getActiveBudgetAndGlobalSettings();
+      const rewardRates = extractRewardRates(rules);
 
       const out = await db.transaction(async tx => {
         const [contrib] = await tx
@@ -1721,7 +1956,29 @@ export function createRewardsRouter(): express.Router {
           .where(eq(userPointsWallets.userId, contrib.userId))
           .limit(1);
 
-        const isApproving = action === 'approve' || action === 'edit_and_approve';
+        const threeType = (contrib.autoVerificationJson as any)?.threeTypeIdentification || null;
+        const isExactAudioDuplicate = Boolean(threeType?.audioResult?.isExactChecksum);
+
+        const isApproving =
+          action === 'approve' ||
+          action === 'edit_and_approve' ||
+          action === 'approve_audio_only' ||
+          action === 'approve_dialect';
+
+        // Block double-rewarding exact duplicate audio files unless explicitly overridden with documented reason
+        if (isApproving && isExactAudioDuplicate && !allowDuplicateOverride) {
+          throw Object.assign(
+            new Error('Exact duplicate audio checksum detected. Duplicate audio files cannot be rewarded twice without an explicit admin override and reason.'),
+            { status: 409 }
+          );
+        }
+        if (isApproving && isExactAudioDuplicate && allowDuplicateOverride && comment.length < 5) {
+          throw Object.assign(
+            new Error('Provide a documented reason (min 5 chars) to override exact audio duplicate protection.'),
+            { status: 400 }
+          );
+        }
+
         const nextStatus = isApproving
           ? 'approved'
           : action === 'reject'
@@ -1730,19 +1987,48 @@ export function createRewardsRouter(): express.Router {
               ? 'changes_requested'
               : 'duplicate';
 
+        const nextReviewStatus = isApproving
+          ? 'approved'
+          : action === 'merge'
+            ? 'merged'
+            : action === 'reject'
+              ? 'rejected'
+              : action === 'request_correction'
+                ? 'changes_requested'
+                : 'duplicate';
+
         if (isApproving && contrib.rewardCredited) {
           return { idempotent: true, contribution: contrib };
         }
 
-        const rule = rules.find(r => r.contributionType === contrib.contributionType) || rules[0];
-        const finalPoints = isApproving
-          ? computeRewardPoints({
+        const isSentenceContrib = Boolean(
+          (contrib.sentenceText && contrib.sentenceText.trim().length > 0) ||
+          (contrib.detectedContributionType || '').startsWith('SENTENCE')
+        );
+
+        let finalPoints = 0;
+        if (isApproving) {
+          if (adminOverridePoints !== null) {
+            finalPoints = adminOverridePoints;
+          } else if (action === 'approve_audio_only') {
+            finalPoints = isSentenceContrib ? (rewardRates.sentenceAudioOnlyPoints ?? 15) : (rewardRates.wordAudioOnlyPoints ?? 10);
+          } else if (action === 'approve_dialect') {
+            const base = rewardRates.dialectVariationPoints ?? 10;
+            finalPoints = audio && !isExactAudioDuplicate ? base + (rewardRates.wordAudioBonusPoints ?? 10) : base;
+          } else if ((contrib.proposedPoints ?? 0) > 0) {
+            finalPoints = contrib.proposedPoints;
+          } else {
+            const rule = rules.find(r => r.contributionType === contrib.contributionType) || rules[0];
+            finalPoints = computeRewardPoints({
               rule,
-              hasApprovedAudio: Boolean(audio),
+              hasApprovedAudio: Boolean(audio && !isExactAudioDuplicate),
               audioQualityScore: audio?.qualityScore ?? null,
-              adminOverridePoints,
-            })
-          : 0;
+              adminOverridePoints: null,
+            });
+          }
+        } else if (action === 'merge' && audio && !isExactAudioDuplicate && req.body?.rewardMergedAudio) {
+          finalPoints = isSentenceContrib ? (rewardRates.sentenceAudioOnlyPoints ?? 15) : (rewardRates.wordAudioOnlyPoints ?? 10);
+        }
 
         const nextRomanized = String(edited.wordRomanized ?? contrib.wordRomanized).trim();
         const nextMeitei = String(edited.wordMeitei ?? contrib.wordMeitei).trim();
@@ -1753,13 +2039,26 @@ export function createRewardsRouter(): express.Router {
         const nextDialect = String(edited.dialect ?? contrib.dialect).trim();
 
         let publishedEntryCode = contrib.publishedEntryCode;
+
+        if (action === 'merge') {
+          publishedEntryCode = mergeTargetCode || contrib.duplicateMatchCode || contrib.targetEntryCode || publishedEntryCode;
+          await tx
+            .update(contributionDuplicates)
+            .set({ isDismissedByAdmin: true })
+            .where(eq(contributionDuplicates.contributionId, contrib.id));
+        }
+
         if (
           isApproving &&
           publishToDictionary &&
           consent?.publicDictionaryDisplay !== false &&
-          (nextRomanized || nextMeitei)
+          (nextRomanized || nextMeitei) &&
+          !nextSentence
         ) {
-          const entryCode = contrib.targetEntryCode || `dict_${Date.now().toString(36)}`;
+          const entryCode =
+            (action === 'approve_audio_only' || action === 'approve_dialect') && contrib.duplicateMatchCode
+              ? contrib.duplicateMatchCode
+              : contrib.targetEntryCode || `dict_${Date.now().toString(36)}`;
           const [existingEntry] = await tx
             .select()
             .from(dictionaryEntries)
@@ -1768,20 +2067,22 @@ export function createRewardsRouter(): express.Router {
 
           let dictId: number;
           if (existingEntry) {
-            await tx
-              .update(dictionaryEntries)
-              .set({
-                wordEnglish: nextEnglish || existingEntry.wordEnglish,
-                wordRomanized: nextRomanized || existingEntry.wordRomanized,
-                wordMeitei: nextMeitei || existingEntry.wordMeitei,
-                meaning: nextMeaning || existingEntry.meaning,
-                dialect: nextDialect || existingEntry.dialect,
-                status: 'published',
-                verifiedBy: actor.dbUser.id,
-                version: existingEntry.version + 1,
-                updatedAt: new Date(),
-              })
-              .where(eq(dictionaryEntries.id, existingEntry.id));
+            if (action !== 'approve_audio_only' && action !== 'approve_dialect') {
+              await tx
+                .update(dictionaryEntries)
+                .set({
+                  wordEnglish: nextEnglish || existingEntry.wordEnglish,
+                  wordRomanized: nextRomanized || existingEntry.wordRomanized,
+                  wordMeitei: nextMeitei || existingEntry.wordMeitei,
+                  meaning: nextMeaning || existingEntry.meaning,
+                  dialect: nextDialect || existingEntry.dialect,
+                  status: 'published',
+                  verifiedBy: actor.dbUser.id,
+                  version: existingEntry.version + 1,
+                  updatedAt: new Date(),
+                })
+                .where(eq(dictionaryEntries.id, existingEntry.id));
+            }
             dictId = existingEntry.id;
           } else {
             const [inserted] = await tx
@@ -1806,7 +2107,7 @@ export function createRewardsRouter(): express.Router {
             dictId = inserted.id;
           }
 
-          if (contrib.contributionType === 'dialect_variation' && nextRomanized) {
+          if ((contrib.contributionType === 'dialect_variation' || action === 'approve_dialect') && nextRomanized) {
             await tx.insert(dictionaryVariants).values({
               entryId: dictId,
               variantText: nextRomanized,
@@ -1832,6 +2133,28 @@ export function createRewardsRouter(): express.Router {
           publishedEntryCode = entryCode;
         }
 
+        // Publish approved new sentences to the verified sentences corpus table
+        if (isApproving && publishToDictionary && nextSentence && consent?.publicDictionaryDisplay !== false) {
+          if (action !== 'approve_audio_only') {
+            const sentCode = `SENT-${Date.now().toString(36).toUpperCase()}`;
+            await tx
+              .insert(sentences)
+              .values({
+                sentenceCode: sentCode,
+                sentenceText: nextSentence,
+                sentenceMeitei: nextMeitei || romanToMeiteiMayek(nextSentence),
+                englishTranslation: nextSentTrans || nextMeaning || nextEnglish || nextSentence,
+                dialect: nextDialect,
+                status: 'approved',
+                createdBy: contrib.userId,
+              })
+              .onConflictDoNothing();
+            publishedEntryCode = publishedEntryCode || sentCode;
+          }
+        }
+
+        const shouldCreditReward = (isApproving || (action === 'merge' && finalPoints > 0)) && finalPoints > 0;
+
         const [updatedContrib] = await tx
           .update(contributions)
           .set({
@@ -1843,8 +2166,10 @@ export function createRewardsRouter(): express.Router {
             sentenceTranslation: nextSentTrans,
             dialect: nextDialect,
             status: nextStatus,
-            assignedPoints: isApproving ? finalPoints : 0,
-            rewardCredited: isApproving,
+            reviewStatus: nextReviewStatus,
+            approvedPoints: shouldCreditReward ? finalPoints : 0,
+            assignedPoints: shouldCreditReward ? finalPoints : 0,
+            rewardCredited: shouldCreditReward,
             publishedEntryCode,
             updatedAt: new Date(),
           })
@@ -1855,13 +2180,13 @@ export function createRewardsRouter(): express.Router {
           contributionId: contrib.id,
           reviewerId: actor.dbUser.id,
           action,
-          comment: comment || (isApproving ? 'Verified and approved.' : 'Reviewed.'),
+          comment: comment || (isApproving ? 'Verified and approved.' : `Marked ${nextReviewStatus}.`),
           pointsAwarded: finalPoints,
           editedFieldsJson: Object.keys(edited).length > 0 ? edited : null,
         });
 
         // Idempotent wallet ledger adjustment
-        if (isApproving && ptsWallet) {
+        if (shouldCreditReward && ptsWallet && !contrib.rewardCredited) {
           const pendingToClear = Math.min(ptsWallet.pendingPoints, contrib.assignedPoints);
           const nextApproved = ptsWallet.approvedPoints + finalPoints;
           await tx
@@ -1884,11 +2209,11 @@ export function createRewardsRouter(): express.Router {
               pointsDelta: finalPoints,
               balanceAfterApproved: nextApproved,
               idempotencyKey: `approve:${contrib.id}`,
-              reason: `Admin approved ${contrib.contributionCode}${comment ? `: ${comment}` : ''}`,
+              reason: `Admin ${action.replace(/_/g, ' ')} for ${contrib.contributionCode}${comment ? `: ${comment}` : ''}`,
               actorUserId: actor.dbUser.id,
             })
             .onConflictDoNothing();
-        } else if (!isApproving && contrib.assignedPoints > 0 && ptsWallet && contrib.status === 'pending') {
+        } else if (!shouldCreditReward && contrib.assignedPoints > 0 && ptsWallet && contrib.status === 'pending') {
           const pendingToClear = Math.min(ptsWallet.pendingPoints, contrib.assignedPoints);
           if (pendingToClear > 0) {
             await tx
@@ -1923,7 +2248,7 @@ export function createRewardsRouter(): express.Router {
           action: `CONTRIBUTION_${action.toUpperCase()}`,
           entityType: 'contribution',
           entityId: contrib.contributionCode,
-          details: `Action: ${action}. Points awarded: ${finalPoints}. ${comment}`,
+          details: `Action: ${action}. Review status: ${nextReviewStatus}. Points awarded: ${finalPoints}. ${allowDuplicateOverride ? '[DUP OVERRIDE] ' : ''}${comment}`,
           pointsDelta: finalPoints,
         });
 
@@ -1934,6 +2259,142 @@ export function createRewardsRouter(): express.Router {
     } catch (err: any) {
       console.error('[Rewards:review]', err);
       res.status(err?.status || 500).json({ error: err?.message || 'Review update failed.' });
+    }
+  });
+
+  // Admin: Override Automatic Identification Classification with Documented Reason
+  router.post('/rewards/admin/contributions/:id/override-classification', async (req: AuthRequest, res: Response) => {
+    try {
+      const actor = await requireAuthActor(req, res, 'reviewer');
+      if (!actor) return;
+
+      const contributionId = String(req.params.id || '');
+      const reason = String(req.body?.reason || '').trim();
+      const detectedContributionType = req.body?.detectedContributionType
+        ? String(req.body.detectedContributionType).trim()
+        : undefined;
+      const wordStatusCode = req.body?.wordStatusCode ? String(req.body.wordStatusCode).trim() : undefined;
+      const sentenceStatusCode = req.body?.sentenceStatusCode ? String(req.body.sentenceStatusCode).trim() : undefined;
+      const audioStatusCode = req.body?.audioStatusCode ? String(req.body.audioStatusCode).trim() : undefined;
+      const proposedPointsInput =
+        req.body?.proposedPoints !== undefined && req.body?.proposedPoints !== null && req.body?.proposedPoints !== ''
+          ? Math.max(0, Math.min(500, Math.round(Number(req.body.proposedPoints))))
+          : undefined;
+
+      if (reason.length < 5) {
+        return res.status(400).json({ error: 'Provide a documented reason (minimum 5 characters) to override identification.' });
+      }
+
+      const updated = await db.transaction(async tx => {
+        const [contrib] = await tx
+          .select()
+          .from(contributions)
+          .where(eq(contributions.id, contributionId))
+          .limit(1);
+        if (!contrib) throw Object.assign(new Error('Contribution not found.'), { status: 404 });
+
+        const autoJson = { ...(contrib.autoVerificationJson as any) };
+        const threeType = { ...(autoJson.threeTypeIdentification || {}) };
+
+        if (wordStatusCode && threeType.wordResult) {
+          threeType.wordResult = { ...threeType.wordResult, statusCode: wordStatusCode, overriddenByAdmin: true };
+        }
+        if (sentenceStatusCode && threeType.sentenceResult) {
+          threeType.sentenceResult = { ...threeType.sentenceResult, statusCode: sentenceStatusCode, overriddenByAdmin: true };
+        }
+        if (audioStatusCode && threeType.audioResult) {
+          threeType.audioResult = { ...threeType.audioResult, statusCode: audioStatusCode, overriddenByAdmin: true };
+        }
+        if (threeType.decision) {
+          const parts: string[] = [];
+          if (wordStatusCode || threeType.wordResult?.statusCode) {
+            if (threeType.sentenceResult?.matchedSentence || (contrib.sentenceText && contrib.sentenceText.trim().length > 0)) {
+              parts.push(sentenceStatusCode || threeType.sentenceResult?.statusCode || 'NEW_SENTENCE');
+            } else {
+              parts.push(wordStatusCode || threeType.wordResult?.statusCode || 'NEW_WORD');
+            }
+          } else if (sentenceStatusCode || threeType.sentenceResult?.statusCode) {
+            parts.push(sentenceStatusCode || threeType.sentenceResult?.statusCode);
+          }
+          if (audioStatusCode || threeType.audioResult?.statusCode) {
+            parts.push(audioStatusCode || threeType.audioResult?.statusCode);
+          }
+          threeType.decision = {
+            ...threeType.decision,
+            combinedStatus: parts.length ? parts.join(' + ') : threeType.decision.combinedStatus,
+            detectedCategory: detectedContributionType || threeType.decision.detectedCategory,
+            proposedRewardPoints: proposedPointsInput ?? threeType.decision.proposedRewardPoints,
+            overriddenByAdmin: true,
+          };
+        }
+
+        autoJson.threeTypeIdentification = threeType;
+
+        const nextProposedPoints = proposedPointsInput ?? contrib.proposedPoints;
+
+        // Keep pending wallet points synced if still pending
+        if (contrib.status === 'pending' && proposedPointsInput !== undefined && proposedPointsInput !== contrib.assignedPoints) {
+          const [ptsWallet] = await tx
+            .select()
+            .from(userPointsWallets)
+            .where(eq(userPointsWallets.userId, contrib.userId))
+            .limit(1);
+          if (ptsWallet) {
+            const delta = proposedPointsInput - contrib.assignedPoints;
+            await tx
+              .update(userPointsWallets)
+              .set({
+                pendingPoints: Math.max(0, ptsWallet.pendingPoints + delta),
+                updatedAt: new Date(),
+              })
+              .where(eq(userPointsWallets.id, ptsWallet.id));
+            await tx.insert(pointsTransactions).values({
+              userId: contrib.userId,
+              walletId: ptsWallet.id,
+              contributionId: contrib.id,
+              txType: delta >= 0 ? 'credit_pending' : 'reject_pending',
+              pointsDelta: delta,
+              balanceAfterApproved: ptsWallet.approvedPoints,
+              idempotencyKey: `override:${contrib.id}:${Date.now()}`,
+              reason: `Admin identification override: ${reason}`,
+              actorUserId: actor.dbUser.id,
+            });
+          }
+        }
+
+        const [saved] = await tx
+          .update(contributions)
+          .set({
+            detectedContributionType: detectedContributionType || contrib.detectedContributionType,
+            classificationStatus: 'admin_overridden',
+            classificationOverrideBy: actor.dbUser.id,
+            classificationOverrideReason: reason,
+            proposedPoints: nextProposedPoints,
+            assignedPoints: contrib.status === 'pending' ? nextProposedPoints : contrib.assignedPoints,
+            autoVerificationJson: autoJson,
+            updatedAt: new Date(),
+          })
+          .where(eq(contributions.id, contrib.id))
+          .returning();
+
+        await tx.insert(rewardAuditLogs).values({
+          actorUserId: actor.dbUser.id,
+          actorEmail: actor.dbUser.email,
+          actorRole: actor.role,
+          action: 'IDENTIFICATION_OVERRIDDEN',
+          entityType: 'contribution',
+          entityId: contrib.contributionCode,
+          details: `Overrode classification (type=${saved.detectedContributionType}, word=${wordStatusCode || 'unchanged'}, sent=${sentenceStatusCode || 'unchanged'}, audio=${audioStatusCode || 'unchanged'}, pts=${nextProposedPoints}). Reason: ${reason}`,
+          pointsDelta: 0,
+        });
+
+        return saved;
+      });
+
+      res.json({ success: true, contribution: updated });
+    } catch (err: any) {
+      console.error('[Rewards:override-classification]', err);
+      res.status(err?.status || 500).json({ error: err?.message || 'Failed to override classification.' });
     }
   });
 

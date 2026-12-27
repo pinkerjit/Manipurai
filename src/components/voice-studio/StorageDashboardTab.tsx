@@ -14,6 +14,8 @@ import {
   Server,
   AlertCircle,
   Lock,
+  Cloud,
+  Download,
 } from 'lucide-react';
 import { authFetch } from '../../lib/firebase';
 
@@ -32,6 +34,7 @@ function fmtBytes(bytes: number): string {
 
 export const StorageDashboardTab: React.FC<StorageDashboardTabProps> = ({ isAdmin, onToast }) => {
   const [data, setData] = useState<any>(null);
+  const [readiness, setReadiness] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [cleaning, setCleaning] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -45,10 +48,16 @@ export const StorageDashboardTab: React.FC<StorageDashboardTabProps> = ({ isAdmi
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/storage/dashboard');
+      const [res, rRes] = await Promise.all([
+        fetch('/api/storage/dashboard'),
+        fetch('/api/studio/deploy-readiness'),
+      ]);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load storage dashboard.');
       setData(json);
+      if (rRes.ok) {
+        setReadiness(await rRes.json());
+      }
       if (json.retentionPolicy) {
         setTempTtlHours(json.retentionPolicy.tempUploadTtlHours ?? 24);
         setRawRetentionDays(json.retentionPolicy.rawArchiveRetentionDays ?? 365);
@@ -231,6 +240,56 @@ export const StorageDashboardTab: React.FC<StorageDashboardTabProps> = ({ isAdmi
           </p>
         </div>
       </div>
+
+      {/* Cloud Run + GCS Production Readiness */}
+      {readiness && (
+        <div className="rounded-3xl bg-white/95 dark:bg-[#142238] border border-[#D9ECF8] dark:border-[#213652] p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-bold text-[#142333] dark:text-white flex items-center gap-2">
+                <Cloud size={15} className="text-emerald-600" />
+                Cloud Run + GCS Production Readiness ({readiness.readyScorePercent ?? 0}% core ready ·{' '}
+                {(readiness.checks || []).filter((c: any) => c.configured).length}/{(readiness.checks || []).length} checks)
+              </div>
+              <p className="text-[11px] text-[#5E7B96] dark:text-[#8FB0CE] mt-0.5">
+                {readiness.cpuModeActive ? 'CPU-first mode active (no GPU required). ' : 'External GPU worker attached. '}
+                Review required environment variables before deploying stateless Cloud Run containers.
+              </p>
+            </div>
+            <a
+              href="/api/studio/deploy-script"
+              download="deploy-cloudrun-gcs.sh"
+              className="px-3.5 py-2 rounded-full bg-[#D8EAD7] hover:bg-[#CDE4CB] text-[#1F2A1F] font-semibold inline-flex items-center gap-1.5"
+            >
+              <Download size={13} /> Download deploy-cloudrun-gcs.sh
+            </a>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {(readiness.checks || []).map((chk: any) => (
+              <div
+                key={chk.id}
+                className="rounded-2xl border border-[#E6F0E6] dark:border-[#213652] bg-[#FAFDFA] dark:bg-[#0D192B] p-3 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#142333] dark:text-white">{chk.label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      chk.configured
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : chk.requiredForProduction
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {chk.configured ? 'Configured' : chk.requiredForProduction ? 'Action needed' : 'Optional'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#5E7B96] dark:text-[#8FB0CE]">{chk.detail}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Storage by Dataset & Monthly Volume */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

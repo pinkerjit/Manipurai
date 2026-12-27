@@ -3,8 +3,9 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { FolderPlus, Volume2, Trash2, BookMarked, Sparkles } from 'lucide-react';
+import { FolderPlus, Volume2, Trash2, BookMarked, Sparkles, Mic } from 'lucide-react';
 import { p5Fetch, playPreviewTts } from './phase5Api';
+import { VoiceEngineCaptureModal } from '../voice-engine/VoiceEngineCaptureModal';
 
 interface VocabItem {
   id: number;
@@ -37,6 +38,7 @@ export const VocabularyTab: React.FC<VocabularyTabProps> = ({ onNotify }) => {
   const [newColName, setNewColName] = useState('');
   const [quizIndex, setQuizIndex] = useState<number | null>(null);
   const [revealQuiz, setRevealQuiz] = useState(false);
+  const [recordItem, setRecordItem] = useState<VocabItem | null>(null);
 
   const loadVocab = async () => {
     try {
@@ -205,6 +207,14 @@ export const VocabularyTab: React.FC<VocabularyTabProps> = ({ onNotify }) => {
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
+                          type="button"
+                          onClick={() => setRecordItem(item)}
+                          title="Record pronunciation (Private / Public Dictionary / AI Training)"
+                          className="p-2 rounded-xl hover:bg-[#D8EAD7]/60 text-[#3BB273] dark:text-[#A6CFA3]"
+                        >
+                          <Mic size={14} />
+                        </button>
+                        <button
                           onClick={() => playPreviewTts(item.wordRomanized).catch(() => {})}
                           className="p-2 rounded-xl hover:bg-sky-50 dark:hover:bg-[#1A314F] text-blue-600 dark:text-[#7ED0FF]"
                         >
@@ -225,6 +235,20 @@ export const VocabularyTab: React.FC<VocabularyTabProps> = ({ onNotify }) => {
           ))}
         </div>
       )}
+
+      <VoiceEngineCaptureModal
+        open={Boolean(recordItem)}
+        onClose={() => setRecordItem(null)}
+        sourceModule="MY_VOCABULARY"
+        title={recordItem ? `Record "${recordItem.wordRomanized}" (Private by default)` : undefined}
+        initialTranscript={recordItem?.wordRomanized || ''}
+        initialMeiteiMayek={recordItem?.wordMeitei || ''}
+        initialEnglish={recordItem?.wordEnglish || ''}
+        initialDialect={recordItem?.dialect || 'Imphal Central Standard'}
+        dictionaryEntryCode={recordItem?.entryCode}
+        vocabularyItemId={recordItem?.id}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

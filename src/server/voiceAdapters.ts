@@ -80,7 +80,20 @@ export function getTtsAdapters(env: Record<string, string | undefined> = process
 
 export function getSttAdapters(env: Record<string, string | undefined> = process.env): SttModelAdapter[] {
   const fastapiReady = Boolean(env['STT_WORKER_URL']);
+  const geminiKey = String(env['GEMINI_API_KEY'] || '').trim();
+  const geminiReady = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
   return [
+    {
+      id: 'gemini_audio_stt',
+      name: 'Gemini Audio STT (Optional Experimental Draft)',
+      providerType: 'external_provider',
+      status: geminiReady ? 'ready' : 'setup_required',
+      supportsWordTimestamps: false,
+      supportsConfidence: false,
+      setupHint: geminiReady
+        ? 'Uses gemini-3.5-transcribe server-side for experimental Manipuri speech drafts. Always verify & edit output before saving to dataset.'
+        : 'Set GEMINI_API_KEY on the server to enable optional Gemini Audio STT transcription drafts.',
+    },
     {
       id: 'sayol_whisper_fastapi',
       name: 'SAYOL Whisper-Manipuri (Self-Hosted FastAPI)',
@@ -92,12 +105,12 @@ export function getSttAdapters(env: Record<string, string | undefined> = process
     },
     {
       id: 'sayol_browser_qa_adapter',
-      name: 'Audio Intake & Dictionary Hint Validator',
+      name: 'CPU Audio Intake & Dictionary Hint Validator',
       providerType: 'browser_preview',
       status: 'ready',
       supportsWordTimestamps: false,
       supportsConfidence: false,
-      setupHint: 'Validates audio format, duration, silence/noise indicators, and supplies optional approved dictionary vocabulary hints without forcing matches.',
+      setupHint: 'Validates audio format, SNR, clipping, duration, and supplies optional approved dictionary vocabulary hints without forcing matches.',
     },
   ];
 }

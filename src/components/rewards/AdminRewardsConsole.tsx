@@ -18,6 +18,11 @@ import {
   ClipboardList,
   RefreshCw,
   Edit3,
+  GitMerge,
+  BookOpen,
+  MessageSquareText,
+  AudioLines,
+  Shield,
 } from 'lucide-react';
 import { p5Fetch, playPreviewTts } from '../phase5/phase5Api';
 import {
@@ -82,6 +87,7 @@ export const AdminRewardsConsole: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewComment, setReviewComment] = useState('');
   const [overridePoints, setOverridePoints] = useState('');
+  const [allowDuplicateOverride, setAllowDuplicateOverride] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editFields, setEditFields] = useState({
     wordRomanized: '',
@@ -92,6 +98,16 @@ export const AdminRewardsConsole: React.FC = () => {
     sentenceTranslation: '',
     dialect: '',
   });
+
+  // Quick Identification Override Form
+  const [showOverridePanel, setShowOverridePanel] = useState(false);
+  const [overrideCategory, setOverrideCategory] = useState('');
+  const [overrideWordStatus, setOverrideWordStatus] = useState('');
+  const [overrideSentenceStatus, setOverrideSentenceStatus] = useState('');
+  const [overrideAudioStatus, setOverrideAudioStatus] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [overridePtsInput, setOverridePtsInput] = useState('');
+  const [savingOverride, setSavingOverride] = useState(false);
 
   // Rules & Budget Forms
   const [budgetDelta, setBudgetDelta] = useState('5000');
@@ -150,8 +166,17 @@ export const AdminRewardsConsole: React.FC = () => {
   const selectContrib = (c: ContributionRecord) => {
     setSelectedId(c.id);
     setReviewComment('');
-    setOverridePoints(String(c.assignedPoints || 10));
+    setOverridePoints(String(c.proposedPoints ?? c.assignedPoints ?? 0));
+    setAllowDuplicateOverride(false);
     setIsEditing(false);
+    setShowOverridePanel(false);
+    const threeType = c.autoVerificationJson?.threeTypeIdentification;
+    setOverrideCategory(c.detectedContributionType || threeType?.decision?.detectedCategory || '');
+    setOverrideWordStatus(threeType?.wordResult?.statusCode || '');
+    setOverrideSentenceStatus(threeType?.sentenceResult?.statusCode || '');
+    setOverrideAudioStatus(threeType?.audioResult?.statusCode || '');
+    setOverrideReason(c.classificationOverrideReason || '');
+    setOverridePtsInput(String(c.proposedPoints ?? c.assignedPoints ?? 0));
     setEditFields({
       wordRomanized: c.wordRomanized,
       wordMeitei: c.wordMeitei,
@@ -164,7 +189,15 @@ export const AdminRewardsConsole: React.FC = () => {
   };
 
   const handleReviewAction = async (
-    action: 'approve' | 'edit_and_approve' | 'reject' | 'request_correction' | 'mark_duplicate',
+    action:
+      | 'approve'
+      | 'edit_and_approve'
+      | 'approve_audio_only'
+      | 'approve_dialect'
+      | 'merge'
+      | 'reject'
+      | 'request_correction'
+      | 'mark_duplicate',
     publishToDictionary = true
   ) => {
     if (!selectedContrib) return;
@@ -175,6 +208,8 @@ export const AdminRewardsConsole: React.FC = () => {
           action,
           comment: reviewComment,
           publishToDictionary,
+          allowDuplicateOverride,
+          mergeTargetCode: selectedContrib.duplicateMatchCode || selectedContrib.targetEntryCode || null,
           pointsAwarded: overridePoints !== '' ? Number(overridePoints) : null,
           editedFields: isEditing ? editFields : {},
         }),
@@ -186,6 +221,37 @@ export const AdminRewardsConsole: React.FC = () => {
       loadAdminOverview();
     } catch {
       notify('Failed to save review.', true);
+    }
+  };
+
+  const handleOverrideClassification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedContrib) return;
+    if (overrideReason.trim().length < 5) {
+      return notify('Enter a documented reason (min 5 characters) for the override.', true);
+    }
+    try {
+      setSavingOverride(true);
+      const res = await p5Fetch(`/api/rewards/admin/contributions/${selectedContrib.id}/override-classification`, {
+        method: 'POST',
+        body: JSON.stringify({
+          detectedContributionType: overrideCategory || undefined,
+          wordStatusCode: overrideWordStatus || undefined,
+          sentenceStatusCode: overrideSentenceStatus || undefined,
+          audioStatusCode: overrideAudioStatus || undefined,
+          proposedPoints: overridePtsInput !== '' ? Number(overridePtsInput) : undefined,
+          reason: overrideReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || 'Override failed.', true);
+      notify(`Identification overridden for ${selectedContrib.contributionCode} (audit logged).`);
+      setShowOverridePanel(false);
+      await loadAdminOverview();
+    } catch {
+      notify('Failed to override identification.', true);
+    } finally {
+      setSavingOverride(false);
     }
   };
 
@@ -482,167 +548,415 @@ export const AdminRewardsConsole: React.FC = () => {
               )}
             </div>
 
-            {/* Review Inspector */}
+            {/* Review Inspector — Side-by-Side Match View & Quick Override */}
             <div className="rounded-3xl bg-white/95 dark:bg-[#122036] border border-[#D9ECF8] dark:border-[#213652] p-5 text-xs space-y-4">
               {!selectedContrib ? (
                 <div className="py-12 text-center text-[#5E7B96]">
-                  Select any submission from the queue to inspect language fields, automated checks, audio quality, and assign rewards.
+                  Select any submission from the queue to compare side-by-side against matched records, inspect all three identification engines, listen to audio, or override classification.
                 </div>
-              ) : (
-                <>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-[11px] text-[#5E7B96]">{selectedContrib.contributionCode}</div>
-                      <h3 className="text-base font-bold text-[#142333] dark:text-white">
-                        {selectedContrib.wordRomanized || selectedContrib.sentenceText || selectedContrib.targetEntryCode}
-                      </h3>
-                    </div>
-                    <button
-                      onClick={() => setIsEditing(!isEditing)}
-                      className="px-3 py-1 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold inline-flex items-center gap-1"
-                    >
-                      <Edit3 size={12} /> {isEditing ? 'Done Editing' : 'Edit Fields'}
-                    </button>
-                  </div>
+              ) : (() => {
+                const threeType = selectedContrib.autoVerificationJson?.threeTypeIdentification;
+                const wordRes = threeType?.wordResult;
+                const sentRes = threeType?.sentenceResult;
+                const audioRes = threeType?.audioResult;
+                const decision = threeType?.decision;
+                const matchedWord = wordRes?.matchedEntry;
+                const matchedSent = sentRes?.matchedSentence;
+                const isExactAudioDup = Boolean(audioRes?.isExactChecksum);
 
-                  {isEditing ? (
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        value={editFields.wordRomanized}
-                        onChange={e => setEditFields({ ...editFields, wordRomanized: e.target.value })}
-                        placeholder="Romanized word"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
-                      />
-                      <input
-                        type="text"
-                        value={editFields.wordMeitei}
-                        onChange={e => setEditFields({ ...editFields, wordMeitei: e.target.value })}
-                        placeholder="Meitei Mayek"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B] font-meetei"
-                      />
-                      <input
-                        type="text"
-                        value={editFields.meaning}
-                        onChange={e => setEditFields({ ...editFields, meaning: e.target.value })}
-                        placeholder="Meaning"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
-                      />
-                      <input
-                        type="text"
-                        value={editFields.dialect}
-                        onChange={e => setEditFields({ ...editFields, dialect: e.target.value })}
-                        placeholder="Dialect"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
-                      />
-                    </div>
-                  ) : (
-                    <div className="space-y-1 text-[#4D657C] dark:text-[#9CB7D1]">
-                      <div><strong>Meitei Mayek:</strong> <span className="font-meetei">{selectedContrib.wordMeitei || '—'}</span></div>
-                      <div><strong>English / Meaning:</strong> {selectedContrib.meaning || selectedContrib.wordEnglish || selectedContrib.sentenceTranslation || '—'}</div>
-                      <div><strong>Dialect:</strong> {selectedContrib.dialect} · <strong>POS:</strong> {selectedContrib.partOfSpeech}</div>
-                      {selectedContrib.alternativeSpellings.length > 0 && (
-                        <div><strong>Alt Spellings:</strong> {selectedContrib.alternativeSpellings.join(', ')}</div>
-                      )}
-                      {selectedContrib.correctionNotes && (
-                        <div><strong>Correction Note:</strong> {selectedContrib.correctionNotes}</div>
-                      )}
-                      <div><strong>Contributor:</strong> {selectedContrib.contributorName} ({selectedContrib.contributorEmail})</div>
-                    </div>
-                  )}
+                const badgeClass = (code?: string) => {
+                  if (!code) return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
+                  if (code.includes('DUPLICATE') && code.startsWith('EXACT')) return 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300';
+                  if (code.includes('POSSIBLE') || code.includes('REVIEW') || code.includes('DIALECT') || code.includes('NEW_MEANING') || code.includes('NEW_TRANSLATION')) {
+                    return 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
+                  }
+                  if (code.startsWith('EXISTING')) return 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300';
+                  return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300';
+                };
 
-                  {/* Automated Verification Warnings */}
-                  <div className="p-3 rounded-2xl bg-[#F0F9FF] dark:bg-[#0D192B] border border-[#CBE6F8] dark:border-[#213652] space-y-1">
-                    <div className="font-semibold text-[#142333] dark:text-white">
-                      Automated Assistive Checks (Similarity: {Math.round((selectedContrib.similarityScore || 0) * 100)}%)
+                return (
+                  <>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-[11px] text-[#5E7B96] flex flex-wrap items-center gap-2">
+                          <span>{selectedContrib.contributionCode}</span>
+                          {selectedContrib.classificationStatus === 'admin_overridden' && (
+                            <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 text-[10px] font-bold">
+                              ADMIN OVERRIDDEN
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-[#142333] dark:text-white">
+                          {selectedContrib.wordRomanized || selectedContrib.sentenceText || selectedContrib.targetEntryCode}
+                        </h3>
+                        {decision?.combinedStatus && (
+                          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#EAF6FF] dark:bg-[#172A44] text-[#1A73C7] dark:text-[#7ED0FF]">
+                            {decision.combinedStatus}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditing(!isEditing)}
+                          className="px-3 py-1 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Edit3 size={12} /> {isEditing ? 'Done' : 'Edit Fields'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowOverridePanel(!showOverridePanel)}
+                          className="px-3 py-1 rounded-full border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 font-semibold inline-flex items-center gap-1"
+                        >
+                          <Shield size={12} /> {showOverridePanel ? 'Hide Override' : 'Quick Override'}
+                        </button>
+                      </div>
                     </div>
-                    {selectedContrib.autoVerificationJson?.warnings?.length ? (
-                      selectedContrib.autoVerificationJson.warnings.map((w, i) => (
-                        <div key={i} className="text-amber-600">{w}</div>
-                      ))
+
+                    {/* Side-by-Side Comparison: Submitted vs Matched DB Record */}
+                    {isEditing ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={editFields.wordRomanized}
+                          onChange={e => setEditFields({ ...editFields, wordRomanized: e.target.value })}
+                          placeholder="Romanized word"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                        <input
+                          type="text"
+                          value={editFields.wordMeitei}
+                          onChange={e => setEditFields({ ...editFields, wordMeitei: e.target.value })}
+                          placeholder="Meitei Mayek"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B] font-meetei"
+                        />
+                        <input
+                          type="text"
+                          value={editFields.meaning}
+                          onChange={e => setEditFields({ ...editFields, meaning: e.target.value })}
+                          placeholder="Meaning"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                        <input
+                          type="text"
+                          value={editFields.dialect}
+                          onChange={e => setEditFields({ ...editFields, dialect: e.target.value })}
+                          placeholder="Dialect"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                        <input
+                          type="text"
+                          value={editFields.sentenceText}
+                          onChange={e => setEditFields({ ...editFields, sentenceText: e.target.value })}
+                          placeholder="Sentence text"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                        <input
+                          type="text"
+                          value={editFields.sentenceTranslation}
+                          onChange={e => setEditFields({ ...editFields, sentenceTranslation: e.target.value })}
+                          placeholder="Sentence translation"
+                          className="px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                      </div>
                     ) : (
-                      <div className="text-emerald-600">All automated script, completeness, and duplicate checks passed.</div>
-                    )}
-                  </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="side-by-side-comparison">
+                        <div className="p-3 rounded-2xl border border-[#D9ECF8] dark:border-[#213652] bg-[#FAFDFE] dark:bg-[#0D192B] space-y-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-[#5E7B96]">Submitted Entry</div>
+                          <div><strong>Romanized:</strong> {selectedContrib.wordRomanized || selectedContrib.sentenceText || '—'}</div>
+                          <div><strong>Meitei Mayek:</strong> <span className="font-meetei text-[#1A73C7]">{selectedContrib.wordMeitei || '—'}</span></div>
+                          <div><strong>Meaning / Trans:</strong> {selectedContrib.meaning || selectedContrib.wordEnglish || selectedContrib.sentenceTranslation || '—'}</div>
+                          <div><strong>Dialect:</strong> {selectedContrib.dialect}</div>
+                          <div className="text-[11px] text-[#5E7B96] pt-1 border-t border-[#E6F3FC] dark:border-[#213652]">
+                            {selectedContrib.contributorName} ({selectedContrib.contributorEmail})
+                            {selectedContrib.contributorHistory && (
+                              <div className="font-mono text-[10px]">
+                                History: {selectedContrib.contributorHistory.total} total · {selectedContrib.contributorHistory.approved} approved · {selectedContrib.contributorHistory.duplicates} dup · {selectedContrib.contributorHistory.rejected} rej
+                              </div>
+                            )}
+                          </div>
+                        </div>
 
-                  {/* Audio & Comparison */}
-                  {selectedContrib.audio && (
-                    <div className="p-3 rounded-2xl border border-[#D9ECF8] dark:border-[#213652] space-y-2">
-                      <div className="font-mono tabular-nums">
-                        Audio QA: <strong>{selectedContrib.audio.qualityScore}/100</strong> · {selectedContrib.audio.durationSec}s · Silence {Math.round(selectedContrib.audio.silenceRatio * 100)}%
+                        <div className="p-3 rounded-2xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F4F9FD] dark:bg-[#0B1726] space-y-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-[#5E7B96]">Matched Database Record</div>
+                          {matchedWord ? (
+                            <>
+                              <div className="font-mono text-[10px] text-[#1A73C7]">{matchedWord.code} ({matchedWord.source?.replace(/_/g, ' ')})</div>
+                              <div><strong>Romanized:</strong> {matchedWord.romanized}</div>
+                              <div><strong>Meitei Mayek:</strong> <span className="font-meetei text-[#1A73C7]">{matchedWord.meitei || '—'}</span></div>
+                              <div><strong>Meaning:</strong> {matchedWord.english} — {matchedWord.meaning}</div>
+                              <div><strong>Dialect:</strong> {matchedWord.dialect} · Match <strong>{Math.round((wordRes?.similarityScore || 0) * 100)}%</strong></div>
+                            </>
+                          ) : matchedSent ? (
+                            <>
+                              <div className="font-mono text-[10px] text-[#1A73C7]">{matchedSent.code} ({matchedSent.source?.replace(/_/g, ' ')})</div>
+                              <div><strong>Sentence:</strong> {matchedSent.text}</div>
+                              {matchedSent.meitei && <div><strong>Meitei Mayek:</strong> <span className="font-meetei text-[#1A73C7]">{matchedSent.meitei}</span></div>}
+                              <div><strong>Translation:</strong> {matchedSent.translation}</div>
+                              <div><strong>Dialect:</strong> {matchedSent.dialect} · Match <strong>{Math.round((sentRes?.similarityScore || 0) * 100)}%</strong></div>
+                            </>
+                          ) : (
+                            <div className="py-4 text-[#5E7B96]">
+                              No matching dictionary entry or sentence found in database.
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={() => handlePlayAudio(selectedContrib.id)}
-                          className="px-3 py-1.5 rounded-full bg-[#EAF6FF] dark:bg-[#1B3554] text-[#1A73C7] font-semibold inline-flex items-center gap-1"
-                        >
-                          <Volume2 size={13} /> Play Contributor Recording
-                        </button>
-                        <button
-                          onClick={() =>
-                            playPreviewTts(selectedContrib.wordRomanized || selectedContrib.sentenceText || 'khurumjari')
-                          }
-                          className="px-3 py-1.5 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold inline-flex items-center gap-1"
-                        >
-                          <Volume2 size={13} /> Compare Reference Audio
-                        </button>
+                    )}
+
+                    {/* Three Independent Identification Panels */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="p-2.5 rounded-xl border border-[#E6F3FC] dark:border-[#213652] space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold flex items-center gap-1"><BookOpen size={12} /> Word</span>
+                          <span className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${badgeClass(wordRes?.statusCode)}`}>
+                            {wordRes?.statusCode || '—'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#5E7B96] line-clamp-3">{wordRes?.explanation || 'No word identification recorded.'}</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border border-[#E6F3FC] dark:border-[#213652] space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold flex items-center gap-1"><MessageSquareText size={12} /> Sentence</span>
+                          <span className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${badgeClass(sentRes?.statusCode)}`}>
+                            {sentRes?.statusCode || '—'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#5E7B96] line-clamp-3">{sentRes?.explanation || 'No sentence identification recorded.'}</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border border-[#E6F3FC] dark:border-[#213652] space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold flex items-center gap-1"><AudioLines size={12} /> Voice</span>
+                          <span className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${badgeClass(audioRes?.statusCode)}`}>
+                            {audioRes?.statusCode || (selectedContrib.audio ? 'CHECKED' : 'NO AUDIO')}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#5E7B96] line-clamp-3">
+                          {audioRes?.explanation || 'No audio attached.'}
+                        </div>
                       </div>
                     </div>
-                  )}
 
-                  {/* Points & Feedback */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <label className="space-y-1">
-                      <span className="font-semibold">Reward Points (Server Verified)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        value={overridePoints}
-                        onChange={e => setOverridePoints(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B] font-mono tabular-nums"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold">Review Feedback / Reason</span>
-                      <input
-                        type="text"
-                        value={reviewComment}
-                        onChange={e => setReviewComment(e.target.value)}
-                        placeholder="Required for rejection/changes"
-                        className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
-                      />
-                    </label>
-                  </div>
+                    {/* Quick Override Identification Form */}
+                    {showOverridePanel && (
+                      <form
+                        onSubmit={handleOverrideClassification}
+                        className="p-3.5 rounded-2xl bg-purple-50/70 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800 space-y-2.5"
+                      >
+                        <div className="font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+                          <Shield size={13} /> Override Identification Result (Audit Logged)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <select
+                            value={overrideCategory}
+                            onChange={e => setOverrideCategory(e.target.value)}
+                            aria-label="Override contribution category"
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B]"
+                          >
+                            <option value="">Keep detected category</option>
+                            <option value="WORD_ONLY">WORD_ONLY</option>
+                            <option value="WORD_WITH_AUDIO">WORD_WITH_AUDIO</option>
+                            <option value="WORD_WITH_AUDIO_AND_TRANSLATION">WORD_WITH_AUDIO_AND_TRANSLATION</option>
+                            <option value="SENTENCE_ONLY">SENTENCE_ONLY</option>
+                            <option value="SENTENCE_WITH_AUDIO">SENTENCE_WITH_AUDIO</option>
+                            <option value="SENTENCE_WITH_AUDIO_AND_TRANSLATION">SENTENCE_WITH_AUDIO_AND_TRANSLATION</option>
+                            <option value="DIALECT_VARIATION">DIALECT_VARIATION</option>
+                            <option value="CORRECTION">CORRECTION</option>
+                          </select>
+                          <select
+                            value={overrideWordStatus}
+                            onChange={e => setOverrideWordStatus(e.target.value)}
+                            aria-label="Override word status"
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B]"
+                          >
+                            <option value="">Word status (unchanged)</option>
+                            <option value="NEW_WORD">NEW_WORD</option>
+                            <option value="EXISTING_WORD">EXISTING_WORD</option>
+                            <option value="POSSIBLE_DUPLICATE">POSSIBLE_DUPLICATE</option>
+                            <option value="NEW_MEANING">NEW_MEANING</option>
+                            <option value="DIALECT_VARIATION">DIALECT_VARIATION</option>
+                          </select>
+                          <select
+                            value={overrideSentenceStatus}
+                            onChange={e => setOverrideSentenceStatus(e.target.value)}
+                            aria-label="Override sentence status"
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B]"
+                          >
+                            <option value="">Sentence status (unchanged)</option>
+                            <option value="NEW_SENTENCE">NEW_SENTENCE</option>
+                            <option value="EXISTING_SENTENCE">EXISTING_SENTENCE</option>
+                            <option value="POSSIBLE_DUPLICATE">POSSIBLE_DUPLICATE</option>
+                            <option value="NEW_TRANSLATION">NEW_TRANSLATION</option>
+                            <option value="DIALECT_VARIATION">DIALECT_VARIATION</option>
+                          </select>
+                          <select
+                            value={overrideAudioStatus}
+                            onChange={e => setOverrideAudioStatus(e.target.value)}
+                            aria-label="Override audio status"
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B]"
+                          >
+                            <option value="">Audio status (unchanged)</option>
+                            <option value="NEW_AUDIO">NEW_AUDIO</option>
+                            <option value="NEW_PRONUNCIATION_RECORDING">NEW_PRONUNCIATION_RECORDING</option>
+                            <option value="EXACT_AUDIO_DUPLICATE">EXACT_AUDIO_DUPLICATE</option>
+                            <option value="POSSIBLE_SIMILAR_AUDIO">POSSIBLE_SIMILAR_AUDIO</option>
+                            <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={500}
+                            value={overridePtsInput}
+                            onChange={e => setOverridePtsInput(e.target.value)}
+                            placeholder="Proposed pts"
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B] font-mono"
+                          />
+                          <input
+                            type="text"
+                            required
+                            minLength={5}
+                            value={overrideReason}
+                            onChange={e => setOverrideReason(e.target.value)}
+                            placeholder="Documented reason for override (min 5 chars)..."
+                            className="px-2.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-white dark:bg-[#0D192B]"
+                          />
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={savingOverride}
+                            className="px-3.5 py-1.5 rounded-full bg-purple-700 text-white font-semibold disabled:opacity-50"
+                          >
+                            {savingOverride ? 'Saving Override...' : 'Save Identification Override'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      onClick={() => handleReviewAction(isEditing ? 'edit_and_approve' : 'approve', true)}
-                      className="px-4 py-2 rounded-full bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
-                    >
-                      <CheckCircle2 size={14} /> Approve & Publish
-                    </button>
-                    <button
-                      onClick={() => handleReviewAction('request_correction', false)}
-                      className="px-3.5 py-2 rounded-full bg-amber-500 text-white font-semibold"
-                    >
-                      Request Correction
-                    </button>
-                    <button
-                      onClick={() => handleReviewAction('mark_duplicate', false)}
-                      className="px-3.5 py-2 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold"
-                    >
-                      Mark Duplicate
-                    </button>
-                    <button
-                      onClick={() => handleReviewAction('reject', false)}
-                      className="px-3.5 py-2 rounded-full bg-red-600 text-white font-semibold inline-flex items-center gap-1"
-                    >
-                      <XCircle size={14} /> Reject
-                    </button>
-                  </div>
-                </>
-              )}
+                    {/* Audio Playback & Fingerprint Metadata */}
+                    {selectedContrib.audio && (
+                      <div className="p-3 rounded-2xl border border-[#D9ECF8] dark:border-[#213652] space-y-2">
+                        <div className="font-mono tabular-nums text-[11px] flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span>QA: <strong>{selectedContrib.audio.qualityScore}/100</strong></span>
+                          <span>Duration: {selectedContrib.audio.durationSec}s</span>
+                          <span>Silence: {Math.round(selectedContrib.audio.silenceRatio * 100)}%</span>
+                          {selectedContrib.audio.clippingDetected && (
+                            <span className="text-red-600 font-bold">Clipping</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-mono text-[#5E7B96]">
+                          SHA-256: {selectedContrib.audio.sha256.slice(0, 16)}… · Fingerprints detect duplicate files only (not speaker identity).
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handlePlayAudio(selectedContrib.id)}
+                            className="px-3 py-1.5 rounded-full bg-[#EAF6FF] dark:bg-[#1B3554] text-[#1A73C7] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Volume2 size={13} /> Play Contributor Recording
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              playPreviewTts(selectedContrib.wordRomanized || selectedContrib.sentenceText || 'khurumjari')
+                            }
+                            className="px-3 py-1.5 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Volume2 size={13} /> Reference TTS
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Duplicate Audio Safety Guard */}
+                    {isExactAudioDup && (
+                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={allowDuplicateOverride}
+                          onChange={e => setAllowDuplicateOverride(e.target.checked)}
+                          className="accent-red-600"
+                        />
+                        <span>Allow exact duplicate audio reward override (requires reason below)</span>
+                      </label>
+                    )}
+
+                    {/* Points & Feedback */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className="font-semibold">Approved Reward Points (Server Verified)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          value={overridePoints}
+                          onChange={e => setOverridePoints(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B] font-mono tabular-nums"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-semibold">Review Feedback / Reason</span>
+                        <input
+                          type="text"
+                          value={reviewComment}
+                          onChange={e => setReviewComment(e.target.value)}
+                          placeholder="Required for rejection/changes"
+                          className="w-full px-3 py-2 rounded-xl border border-[#D9ECF8] dark:border-[#213652] bg-[#F7FBFF] dark:bg-[#0D192B]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleReviewAction(isEditing ? 'edit_and_approve' : 'approve', true)}
+                        className="px-3.5 py-2 rounded-full bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 size={14} /> Approve & Publish
+                      </button>
+                      {selectedContrib.audio && (
+                        <button
+                          type="button"
+                          onClick={() => handleReviewAction('approve_audio_only', true)}
+                          className="px-3 py-2 rounded-full bg-[#32A0F2] text-white font-semibold inline-flex items-center gap-1"
+                        >
+                          <AudioLines size={13} /> Approve Audio Only
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleReviewAction('approve_dialect', true)}
+                        className="px-3 py-2 rounded-full border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold"
+                      >
+                        Approve Dialect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewAction('merge', false)}
+                        className="px-3 py-2 rounded-full border border-[#D9ECF8] dark:border-[#213652] font-semibold inline-flex items-center gap-1"
+                      >
+                        <GitMerge size={13} /> Merge Duplicate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewAction('request_correction', false)}
+                        className="px-3 py-2 rounded-full bg-amber-500 text-white font-semibold"
+                      >
+                        Request Correction
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewAction('reject', false)}
+                        className="px-3 py-2 rounded-full bg-red-600 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <XCircle size={14} /> Reject Duplicate / Claim
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

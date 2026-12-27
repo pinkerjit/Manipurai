@@ -168,6 +168,31 @@ export const DatasetManagerTab: React.FC<DatasetManagerTabProps> = ({
     }
   };
 
+  const handleExportPackage = async (
+    id: number,
+    version: string,
+    format: 'huggingface' | 'coqui' | 'python_scripts'
+  ) => {
+    try {
+      const res = await fetch(`/api/datasets/${id}/export-package?format=${format}`);
+      const data = await res.json();
+      if (!res.ok) {
+        onToast(data.error || 'Package export failed.', 'error');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${version}-${format}-bundle.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast(`Downloaded ${version} ${format.replace(/_/g, ' ')} bundle.`, 'success');
+    } catch {
+      onToast('Failed to download dataset package.', 'error');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -253,12 +278,33 @@ export const DatasetManagerTab: React.FC<DatasetManagerTabProps> = ({
                   <td className="py-3 px-4 font-mono tabular-nums text-[#5E7B96] dark:text-[#8FB0CE]">
                     {ds.trainCount} / {ds.valCount} / {ds.testCount} · {ds.speakerSeparated ? 'No leakage' : 'Single speaker'}
                   </td>
-                  <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                  <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
                     <button
                       onClick={() => handleRunPrepDiagnostics(ds.id)}
                       className="px-2.5 py-1 rounded-full border border-[#CBE6F8] dark:border-[#243E5F] text-[11px] font-semibold hover:bg-[#EAF6FF] dark:hover:bg-[#1B3554] inline-flex items-center gap-1"
                     >
                       <Cpu size={11} /> Prep QA
+                    </button>
+                    <button
+                      onClick={() => handleExportPackage(ds.id, ds.version, 'huggingface')}
+                      className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                      title="Download HuggingFace AudioFolder package (metadata.csv, dataset_infos.json, README)"
+                    >
+                      <Download size={11} /> HF
+                    </button>
+                    <button
+                      onClick={() => handleExportPackage(ds.id, ds.version, 'coqui')}
+                      className="px-2.5 py-1 rounded-full bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                      title="Download Coqui VITS / LJSpeech split CSVs and speakers.json"
+                    >
+                      <Download size={11} /> Coqui
+                    </button>
+                    <button
+                      onClick={() => handleExportPackage(ds.id, ds.version, 'python_scripts')}
+                      className="px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                      title="Download Whisper STT, Coqui VITS TTS, GCS fetcher & Cloud Run deploy scripts"
+                    >
+                      <Download size={11} /> Py Scripts
                     </button>
                     <button
                       onClick={() => handleExportJsonl(ds.id, ds.version)}
@@ -492,21 +538,45 @@ export const TrainingStudioTab: React.FC<TrainingStudioTabProps> = ({
         </p>
       </div>
 
-      {/* Honest Worker Setup Banner */}
+      {/* Honest Worker Setup Banner + Direct Exportable Training Scripts */}
       <div
-        className={`p-4 rounded-2xl border text-xs flex items-start gap-3 ${
+        className={`p-4 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
           workerConfigured
             ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
             : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
         }`}
       >
-        <AlertCircle size={16} className="shrink-0 mt-0.5" />
-        <div className="space-y-1">
-          <div className="font-semibold">
-            Compute worker status: {workerConfigured ? 'Connected' : 'Setup required (no GPU training worker attached)'}
+        <div className="flex items-start gap-3">
+          <AlertCircle size={16} className="shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Compute worker status: {workerConfigured ? 'Connected' : 'CPU-first mode (No GPU attached yet)'}
+            </div>
+            <div>{trainingData.worker?.message} Download ready-to-run Whisper STT &amp; Coqui VITS Python scripts below for Colab, Kaggle, or Vertex AI.</div>
           </div>
-          <div>{trainingData.worker?.message}</div>
         </div>
+        {datasets.length > 0 && (
+          <button
+            type="button"
+            onClick={async () => {
+              const targetId = Number(datasetVersionId || datasets[0]?.id);
+              const res = await fetch(`/api/datasets/${targetId}/export-package?format=python_scripts`);
+              if (!res.ok) return onToast('Failed to export training scripts.', 'error');
+              const data = await res.json();
+              const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `sayol-training-scripts-ds${targetId}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+              onToast('Downloaded exportable Python STT/TTS training script bundle.', 'success');
+            }}
+            className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Download size={13} /> Download Python Training Scripts
+          </button>
+        )}
       </div>
 
       <form

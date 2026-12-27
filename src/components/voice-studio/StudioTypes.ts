@@ -10,6 +10,7 @@ export type StudioSectionId =
   | 'deployments'
   | 'api'
   | 'contributions'
+  | 'voice_engine'
   | 'admin';
 
 export interface TtsAdapterView {

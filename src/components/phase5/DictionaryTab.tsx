@@ -5,8 +5,9 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Search, Volume2, Bookmark, Flag, CheckCircle2 } from 'lucide-react';
+import { Search, Volume2, Bookmark, Flag, CheckCircle2, Mic } from 'lucide-react';
 import { p5Fetch, playPreviewTts, type FeedbackTarget } from './phase5Api';
+import { VoiceEngineCaptureModal } from '../voice-engine/VoiceEngineCaptureModal';
 
 interface DictEntryCard {
   id: string;
@@ -34,6 +35,20 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
   const [loading, setLoading] = useState(true);
   const [openVariantsFor, setOpenVariantsFor] = useState<string | null>(null);
   const [pronVariants, setPronVariants] = useState<Record<string, any[]>>({});
+  const [communityAudio, setCommunityAudio] = useState<Record<string, any[]>>({});
+  const [missingAudioCodes, setMissingAudioCodes] = useState<Set<string>>(new Set());
+  const [captureEntry, setCaptureEntry] = useState<DictEntryCard | null>(null);
+
+  useEffect(() => {
+    fetch('/api/voice-engine/missing-audio')
+      .then(r => r.json())
+      .then(j => {
+        if (Array.isArray(j.missingEntryCodes)) {
+          setMissingAudioCodes(new Set(j.missingEntryCodes));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const toggleDialectVariants = async (entry: DictEntryCard) => {
     if (openVariantsFor === entry.id) {
@@ -41,16 +56,23 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
       return;
     }
     setOpenVariantsFor(entry.id);
-    if (!pronVariants[entry.id]) {
-      try {
-        const res = await fetch(`/api/pronunciation/records?q=${encodeURIComponent(entry.wordRomanized)}`);
-        const json = await res.json();
-        if (res.ok) {
-          setPronVariants(prev => ({ ...prev, [entry.id]: json.records || [] }));
-        }
-      } catch {
-        // Ignore network transient
+    try {
+      const [vRes, aRes] = await Promise.all([
+        !pronVariants[entry.id]
+          ? fetch(`/api/pronunciation/records?q=${encodeURIComponent(entry.wordRomanized)}`)
+          : Promise.resolve(null),
+        fetch(`/api/voice-engine/dictionary-audio/${encodeURIComponent(entry.id)}`),
+      ]);
+      if (vRes && vRes.ok) {
+        const json = await vRes.json();
+        setPronVariants(prev => ({ ...prev, [entry.id]: json.records || [] }));
       }
+      if (aRes && aRes.ok) {
+        const aJson = await aRes.json();
+        setCommunityAudio(prev => ({ ...prev, [entry.id]: aJson.recordings || [] }));
+      }
+    } catch {
+      // Ignore network transient
     }
   };
 
@@ -145,9 +167,16 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
                       <span>{entry.dialect}</span>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600 dark:text-sky-300 shrink-0">
-                    <CheckCircle2 size={12} /> Verified
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600 dark:text-sky-300">
+                      <CheckCircle2 size={12} /> Verified
+                    </span>
+                    {missingAudioCodes.has(entry.id) && (
+                      <span className="px-2 py-0.5 rounded-lg bg-[#F4B740]/20 text-[#8a600e] dark:text-[#f8cf76] text-[10px] font-semibold">
+                        Needs audio
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">{entry.wordEnglish}</div>
@@ -184,6 +213,21 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
                         </div>
                       ))
                     )}
+                    {(communityAudio[entry.id] || []).length > 0 && (
+                      <div className="pt-2 border-t border-[#CBE6F8]/60 dark:border-[#243E5F] space-y-1.5">
+                        <div className="font-semibold text-[#227e4c] dark:text-[#A6CFA3]">
+                          Approved Community Pronunciations ({communityAudio[entry.id].length})
+                        </div>
+                        {communityAudio[entry.id].map((rec: any) => (
+                          <div key={rec.id} className="space-y-1">
+                            <div className="text-[10px] text-[#556455] dark:text-[#BCC8BC]">
+                              {rec.dialect} · {rec.speakerAnonymousId} · {Number(rec.durationSec || 0).toFixed(1)}s
+                            </div>
+                            <audio controls src={rec.playbackUrl} className="w-full h-7" />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -200,6 +244,14 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
                   </button>
                 </div>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCaptureEntry(entry)}
+                    className="p-2 rounded-xl hover:bg-[#D8EAD7]/60 dark:hover:bg-[#1D261D] text-[#3BB273] dark:text-[#A6CFA3]"
+                    title="Record / Add dialect pronunciation"
+                  >
+                    <Mic size={15} />
+                  </button>
                   <button
                     onClick={() =>
                       playPreviewTts(entry.wordRomanized).catch(err =>
@@ -238,6 +290,19 @@ export const DictionaryTab: React.FC<DictionaryTabProps> = ({ onOpenFeedback, on
           ))}
         </div>
       )}
+
+      <VoiceEngineCaptureModal
+        open={Boolean(captureEntry)}
+        onClose={() => setCaptureEntry(null)}
+        sourceModule="DICTIONARY_VOICE"
+        title={captureEntry ? `Record pronunciation for "${captureEntry.wordRomanized}"` : undefined}
+        initialTranscript={captureEntry?.wordRomanized || ''}
+        initialMeiteiMayek={captureEntry?.wordMeitei || ''}
+        initialEnglish={captureEntry?.wordEnglish || ''}
+        initialDialect={captureEntry?.dialect || 'Imphal Central Standard'}
+        dictionaryEntryCode={captureEntry?.id}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

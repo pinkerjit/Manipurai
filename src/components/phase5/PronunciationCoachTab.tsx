@@ -5,8 +5,9 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Square, Volume2, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { Mic, Square, Volume2, AlertCircle, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 import { p5Fetch, playPreviewTts } from './phase5Api';
+import { VoiceEngineCaptureModal } from '../voice-engine/VoiceEngineCaptureModal';
 
 interface PracticeItem {
   id: string;
@@ -47,6 +48,8 @@ export const PronunciationCoachTab: React.FC<PronunciationCoachTabProps> = ({ on
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [attempts, setAttempts] = useState<AttemptResult[]>([]);
+  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [contributeOpen, setContributeOpen] = useState(false);
 
   const recRef = useRef<MediaRecorder | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -83,6 +86,7 @@ export const PronunciationCoachTab: React.FC<PronunciationCoachTabProps> = ({ on
       };
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        setCapturedBlob(blob);
         if (audioUrl) URL.revokeObjectURL(audioUrl);
         setAudioUrl(URL.createObjectURL(blob));
         stream.getTracks().forEach(t => t.stop());
@@ -248,6 +252,15 @@ export const PronunciationCoachTab: React.FC<PronunciationCoachTabProps> = ({ on
                   {result.missingWords.length > 0 && (
                     <div className="text-amber-700 dark:text-amber-300">Missing words: {result.missingWords.join(', ')}</div>
                   )}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setContributeOpen(true)}
+                      className="px-3.5 py-2 rounded-xl bg-[#D8EAD7] hover:bg-[#CDE4CB] text-[#1F2A1F] text-[11px] font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <ShieldCheck size={13} /> Contribute attempt to AI training dataset (optional)
+                    </button>
+                  </div>
                 </div>
               )}
             </>
@@ -271,6 +284,22 @@ export const PronunciationCoachTab: React.FC<PronunciationCoachTabProps> = ({ on
           </div>
         </div>
       )}
+
+      <VoiceEngineCaptureModal
+        open={contributeOpen}
+        onClose={() => setContributeOpen(false)}
+        sourceModule="PRONUNCIATION_COACH"
+        title={selected ? `Contribute practice attempt for "${selected.wordRomanized}"` : undefined}
+        initialTranscript={heardText || selected?.wordRomanized || ''}
+        initialMeiteiMayek={selected?.wordMeitei || ''}
+        initialEnglish={selected?.wordEnglish || ''}
+        dictionaryEntryCode={selected?.id}
+        pronunciationAttemptId={result?.id}
+        isAttemptSuccessful={result ? result.missingWords.length === 0 : undefined}
+        existingBlob={capturedBlob}
+        existingDurationSec={durationSec}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

@@ -48,6 +48,7 @@ import {
   writeAuditLog,
 } from '../db/studioQueries.ts';
 import {
+  MAX_AUDIO_SIZE_BYTES,
   canDeployModel,
   checkConsentEligibility,
   computeCer,
@@ -59,8 +60,20 @@ import {
   getTtsAdapters,
   splitDatasetBySpeaker,
   validateAudioUpload,
+  validateMagicBytes,
   validateTtsStyle,
 } from './voiceAdapters.ts';
+import {
+  analyzeAudioBufferOnCpu,
+  invokeExternalTtsAdapter,
+  isGeminiAudioSttConfigured,
+  transcribeWithGeminiAudio,
+} from './geminiSpeechService.ts';
+import {
+  computeDeployReadiness,
+  generateCloudRunGcsDeployScript,
+  validateManipuriScriptConsistency,
+} from './hybridSpeechCore.ts';
 import {
   KnowledgeApiRuntime,
   formatWordEntry,
@@ -209,9 +222,29 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
       sttAdapters: getSttAdapters(),
       trainingWorker: getTrainingWorkerStatus(),
       storage: getStorageStatus(),
+      geminiAudioSttConfigured: isGeminiAudioSttConfigured(),
+      deployReadiness: computeDeployReadiness(),
       authConfigured: true,
       databaseConfigured: true,
     });
+  });
+
+  router.get('/studio/deploy-readiness', (_req: Request, res: Response) => {
+    res.json({
+      ...computeDeployReadiness(),
+      geminiAudioSttConfigured: isGeminiAudioSttConfigured(),
+    });
+  });
+
+  router.get('/studio/deploy-script', (_req: Request, res: Response) => {
+    const script = generateCloudRunGcsDeployScript({
+      projectId: process.env['GOOGLE_CLOUD_PROJECT_ID'],
+      bucketName: process.env['GCS_VOICE_BUCKET'],
+      sqlInstance: process.env['CLOUD_SQL_CONNECTION_NAME'],
+    });
+    res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="deploy-cloudrun-gcs.sh"');
+    res.send(script);
   });
 
   // ==========================================================
@@ -342,6 +375,32 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
     };
     const mod = stylePreset[styleCheck.style] || stylePreset.natural;
 
+    // External / FastAPI TTS Adapter Execution when configured
+    let externalAudio: { audioBase64: string; mimeType: string; providerEndpoint: string } | null = null;
+    if (adapter.providerType === 'external_provider' || adapter.providerType === 'fastapi_worker') {
+      try {
+        externalAudio = await invokeExternalTtsAdapter({
+          adapterId: adapter.id,
+          text: cleanText,
+          romanized,
+          meiteiMayek,
+          style: styleCheck.style,
+          speed: clampedSpeed,
+          pitch: clampedPitch,
+          volume: clampedVolume,
+          dialect: resolved.primary.dialect,
+        });
+      } catch (err: any) {
+        return res.status(502).json({
+          requestId,
+          adapterId: adapter.id,
+          status: 'external_adapter_error',
+          error: err?.message || 'External TTS provider call failed.',
+          setupHint: adapter.setupHint,
+        });
+      }
+    }
+
     const actor = await resolveActor(req);
     await logUsage({
       requestId,
@@ -351,14 +410,19 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
       latencyMs: Date.now() - started,
       taskType: 'tts',
       userId: actor.dbUser?.id,
-      metadata: { adapterId: adapter.id, style: styleCheck.style, charCount: cleanText.length },
+      metadata: {
+        adapterId: adapter.id,
+        style: styleCheck.style,
+        charCount: cleanText.length,
+        externalSynthesized: Boolean(externalAudio),
+      },
     });
 
     res.json({
       requestId,
       adapterId: adapter.id,
       adapterName: adapter.name,
-      mode: 'local_phonetic_preview',
+      mode: externalAudio ? 'external_tts_audio' : 'local_phonetic_preview',
       inputText: cleanText,
       detectedScript: detected,
       romanizedManipuri: romanized,
@@ -379,13 +443,18 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
         approvedPronunciationReferences: resolved.primary.approvedPronunciationReferences,
       },
       voiceCloningUsed: false,
-      audioUrl: resolved.primary.approvedPronunciationReferences[0]?.audioUrl || null,
-      note: 'Synthesis preview runs locally using formant audio and approved IPA. Connect TTS_WORKER_URL for neural Manipuri speech.',
+      audioUrl: externalAudio
+        ? `data:${externalAudio.mimeType};base64,${externalAudio.audioBase64}`
+        : resolved.primary.approvedPronunciationReferences[0]?.audioUrl || null,
+      externalAudioMimeType: externalAudio?.mimeType || null,
+      note: externalAudio
+        ? `Speech synthesized via configured external TTS adapter (${adapter.name}).`
+        : 'Synthesis preview runs locally using formant audio and approved IPA. Attach EXTERNAL_TTS_API_URL or TTS_WORKER_URL to swap in neural Manipuri voices.',
     });
   });
 
   // ==========================================================
-  // 4. STT STUDIO ENDPOINT (Honest worker gating + optional dict hints)
+  // 4. STT STUDIO ENDPOINT (CPU QA + Optional Gemini / FastAPI STT)
   // ==========================================================
   router.post('/stt/transcribe', rateLimit(30), async (req: AuthRequest, res: Response) => {
     const started = Date.now();
@@ -397,12 +466,43 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
       useDictionaryHints = true,
       adapterId = 'sayol_browser_qa_adapter',
       manualDraftTranscript = '',
+      audioBase64 = '',
     } = req.body || {};
+
+    let decodedBuffer: Buffer | null = null;
+    if (audioBase64 && String(audioBase64).trim()) {
+      const b64 = String(audioBase64).includes(',')
+        ? String(audioBase64).split(',')[1]
+        : String(audioBase64).trim();
+      decodedBuffer = Buffer.from(b64, 'base64');
+      if (decodedBuffer.length > MAX_AUDIO_SIZE_BYTES) {
+        return res.status(413).json({ error: 'Audio payload exceeds 25 MB limit.' });
+      }
+      const magic = validateMagicBytes(decodedBuffer, String(mimeType));
+      if (!magic.ok) {
+        return res.status(400).json({ error: magic.reason || 'Invalid audio container signature.' });
+      }
+    }
+
+    const effectiveSize = decodedBuffer ? decodedBuffer.length : Number(fileSizeBytes);
+    let effectiveDuration = Number(durationSeconds);
+    let acousticReport = null;
+
+    if (decodedBuffer) {
+      try {
+        acousticReport = await analyzeAudioBufferOnCpu(decodedBuffer, String(mimeType));
+        if (acousticReport.durationSeconds > 0) {
+          effectiveDuration = acousticReport.durationSeconds;
+        }
+      } catch {
+        acousticReport = null;
+      }
+    }
 
     const validation = validateAudioUpload({
       mimeType: String(mimeType),
-      fileSizeBytes: Number(fileSizeBytes),
-      durationSeconds: Number(durationSeconds),
+      fileSizeBytes: effectiveSize,
+      durationSeconds: effectiveDuration || 0.5,
     });
 
     if (!validation.ok) {
@@ -414,27 +514,96 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
     }
 
     const sttAdapters = getSttAdapters();
-    const adapter = sttAdapters.find(a => a.id === adapterId) || sttAdapters[1];
+    const adapter = sttAdapters.find(a => a.id === adapterId) || sttAdapters[sttAdapters.length - 1];
     const vocab = useDictionaryHints
       ? deps.knowledgeRuntime.buildSttVocabulary().vocabularyHints.slice(0, 40)
       : [];
 
-    if (adapter.providerType === 'fastapi_worker' && adapter.status !== 'ready') {
+    if (adapter.status !== 'ready') {
       return res.status(503).json({
         requestId,
         status: 'setup_required',
         adapter,
-        error: 'No Whisper/STT inference worker is configured.',
+        error: `${adapter.name} is not configured on the backend server.`,
         setupHint: adapter.setupHint,
         validation,
+        acousticReport,
         vocabularyHintsPrepared: vocab.length,
       });
     }
 
-    const draft = String(manualDraftTranscript || '').trim();
+    let draft = String(manualDraftTranscript || '').trim();
+    let sttStatus: 'awaiting_stt_worker' | 'gemini_experimental_draft' | 'worker_transcribed' = 'awaiting_stt_worker';
+    let sttLatencyMs: number | null = null;
+    let sttModelUsed: string | null = null;
+    let note =
+      'CPU acoustic QA and dictionary hints prepared. Edit or verify the transcript manually, or select Gemini Audio STT / attach STT_WORKER_URL.';
+
+    if (adapter.id === 'gemini_audio_stt') {
+      if (!decodedBuffer) {
+        return res.status(400).json({
+          requestId,
+          error: 'Recorded or uploaded audio binary (audioBase64) is required for Gemini Audio STT.',
+          acousticReport,
+        });
+      }
+      try {
+        const geminiOut = await transcribeWithGeminiAudio({
+          audioBuffer: decodedBuffer,
+          mimeType: String(mimeType),
+          vocabularyHints: vocab,
+        });
+        draft = geminiOut.text || draft;
+        sttStatus = 'gemini_experimental_draft';
+        sttLatencyMs = geminiOut.latencyMs;
+        sttModelUsed = geminiOut.model;
+        note = geminiOut.honestNotice;
+      } catch (err: any) {
+        return res.status(502).json({
+          requestId,
+          status: 'gemini_stt_error',
+          error: err?.message || 'Gemini Audio transcription request failed.',
+          acousticReport,
+        });
+      }
+    } else if (adapter.id === 'sayol_whisper_fastapi' && process.env['STT_WORKER_URL']) {
+      if (!decodedBuffer) {
+        return res.status(400).json({ error: 'Audio binary (audioBase64) is required for FastAPI STT worker.' });
+      }
+      try {
+        const workerUrl = `${String(process.env['STT_WORKER_URL']).replace(/\/+$/, '')}/transcribe`;
+        const wRes = await fetch(workerUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audio_base64: decodedBuffer.toString('base64'),
+            mime_type: mimeType,
+            vocabulary_hints: vocab,
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (!wRes.ok) {
+          throw new Error(`STT worker returned HTTP ${wRes.status}`);
+        }
+        const wJson = (await wRes.json()) as any;
+        draft = String(wJson.transcript || wJson.text || draft).trim();
+        sttStatus = 'worker_transcribed';
+        sttModelUsed = String(wJson.model || 'sayol-whisper-manipuri');
+        note = 'Transcribed by configured FastAPI Whisper/PyTorch worker. Review before adding to training datasets.';
+      } catch (err: any) {
+        return res.status(502).json({
+          requestId,
+          status: 'stt_worker_error',
+          error: err?.message || 'FastAPI STT worker call failed.',
+          acousticReport,
+        });
+      }
+    }
+
     const detected = draft ? detectScript(draft) : 'unknown';
     const romanized = draft ? (detected === 'meitei_mayek' ? meiteiMayekToRoman(draft) : draft) : '';
     const meiteiMayek = draft ? (detected === 'meitei_mayek' ? draft : romanToMeiteiMayek(romanized)) : '';
+    const scriptValidation = validateManipuriScriptConsistency({ transcript: draft });
 
     const actor = await resolveActor(req);
     await logUsage({
@@ -445,23 +614,33 @@ export function createVoiceStudioRouter(deps: VoiceStudioRouterDeps): express.Ro
       latencyMs: Date.now() - started,
       taskType: 'stt',
       userId: actor.dbUser?.id,
-      metadata: { mimeType, durationSeconds, hintsCount: vocab.length },
+      metadata: {
+        adapterId: adapter.id,
+        mimeType,
+        durationSeconds: effectiveDuration,
+        hintsCount: vocab.length,
+        sttModelUsed,
+      },
     });
 
     res.json({
       requestId,
-      status: 'awaiting_stt_worker',
+      status: sttStatus,
       adapter,
+      modelUsed: sttModelUsed,
+      inferenceLatencyMs: sttLatencyMs,
       validation,
+      acousticReport,
+      scriptValidation,
       dictionaryHintsApplied: useDictionaryHints,
       vocabularyHintsCount: vocab.length,
       vocabularyHintsSample: vocab.slice(0, 12),
       transcript: draft,
       romanizedEquivalent: romanized,
       meiteiEquivalent: meiteiMayek,
-      confidenceSupported: false,
-      wordTimestampsSupported: false,
-      note: 'Audio format and duration validated. Connect STT_WORKER_URL (FastAPI + Whisper/PyTorch) for automatic acoustic transcription. Unfamiliar words are never forced to dictionary entries.',
+      confidenceSupported: Boolean(adapter.supportsConfidence && sttStatus === 'worker_transcribed'),
+      wordTimestampsSupported: Boolean(adapter.supportsWordTimestamps && sttStatus === 'worker_transcribed'),
+      note,
     });
   });
 

@@ -1461,5 +1461,499 @@ export const contributionSimilarityResults = pgTable(
   ]
 );
 
+// ============================================================================
+// SAYOL AI – CENTRALIZED MANIPURI VOICE DATA ENGINE (Tables 61–81)
+// ============================================================================
+
+// 61. voice_recording_sources
+export const voiceRecordingSources = pgTable('voice_recording_sources', {
+  id: serial('id').primaryKey(),
+  sourceCode: text('source_code').notNull().unique(), // DICTIONARY_VOICE | VOICE_ASSISTANT | PRONUNCIATION_COACH | MY_VOCABULARY | COMMUNITY_CONTRIBUTION
+  label: text('label').notNull(),
+  description: text('description').default('').notNull(),
+  defaultPrivacy: text('default_privacy').default('private').notNull(), // private | review_required
+  rewardEligibleByDefault: boolean('reward_eligible_by_default').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// 62. voice_speaker_profiles (privacy-conscious anonymous speaker profiles)
+export const voiceSpeakerProfiles = pgTable(
+  'voice_speaker_profiles',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    anonymousSpeakerId: text('anonymous_speaker_id').notNull().unique(), // e.g. VSPK-A1B2C3
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    dialectLabel: text('dialect_label').default('Imphal Central Standard').notNull(),
+    regionLabel: text('region_label').default('Manipur').notNull(),
+    voluntaryDemographics: jsonb('voluntary_demographics').$type<Record<string, string>>().default({}).notNull(),
+    demographicsConsentGranted: boolean('demographics_consent_granted').default(false).notNull(),
+    assignedSplit: text('assigned_split'), // train | val | test (prevents speaker leakage!)
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_speaker_user_idx').on(t.userId)]
+);
+
+// 63. voice_collection_records (central record across all 5 source modules)
+export const voiceCollectionRecords = pgTable(
+  'voice_collection_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordCode: text('record_code').notNull().unique(), // VREC-...
+    sourceModule: text('source_module')
+      .references(() => voiceRecordingSources.sourceCode)
+      .notNull(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    sessionKey: text('session_key'),
+    speakerProfileId: uuid('speaker_profile_id').references(() => voiceSpeakerProfiles.id, { onDelete: 'set null' }),
+    // Cross-module foreign keys
+    dictionaryEntryId: integer('dictionary_entry_id').references(() => dictionaryEntries.id, { onDelete: 'set null' }),
+    dictionaryEntryCode: text('dictionary_entry_code'),
+    vocabularyItemId: integer('vocabulary_item_id').references(() => vocabularyItems.id, { onDelete: 'set null' }),
+    conversationId: integer('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    pronunciationAttemptId: integer('pronunciation_attempt_id').references(() => pronunciationAttempts.id, { onDelete: 'set null' }),
+    contributionId: uuid('contribution_id').references(() => contributions.id, { onDelete: 'set null' }),
+    legacyAudioContributionId: integer('legacy_audio_contribution_id').references(() => audioContributions.id, { onDelete: 'set null' }),
+    // Classification & workflow state
+    detectedLanguage: text('detected_language').default('manipuri').notNull(), // manipuri | english | mixed
+    detectedScript: text('detected_script').default('romanized').notNull(), // romanized | meitei_mayek | english | mixed
+    contentLevel: text('content_level').default('word').notNull(), // word | sentence | conversational
+    dialect: text('dialect').default('Imphal Central Standard').notNull(),
+    isAttemptSuccessful: boolean('is_attempt_successful'),
+    sensitiveContentFlag: boolean('sensitive_content_flag').default(false).notNull(),
+    privacyScope: text('privacy_scope').default('private').notNull(), // private | public_dictionary | dataset_review
+    status: text('status').default('pending_review').notNull(), // private_only | pending_review | approved | rejected | excluded_from_training | deletion_requested | deleted
+    rewardReferenceKey: text('reward_reference_key').unique(), // Ensures one reward per unique audio asset across modules
+    rewardEligible: boolean('reward_eligible').default(false).notNull(),
+    recordedDate: text('recorded_date').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_col_source_idx').on(t.sourceModule),
+    index('voice_col_status_idx').on(t.status),
+    index('voice_col_user_idx').on(t.userId),
+    index('voice_col_dict_idx').on(t.dictionaryEntryId),
+    index('voice_col_speaker_idx').on(t.speakerProfileId),
+  ]
+);
+
+// 64. voice_audio_assets (private object references + compression metrics — NO raw audio blobs in Postgres)
+export const voiceAudioAssets = pgTable(
+  'voice_audio_assets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    sourceModule: text('source_module'),
+    sourceRecordId: text('source_record_id'),
+    originalObjectKey: text('original_object_key'),
+    flacTrainingKey: text('flac_training_key'),
+    opusPlaybackKey: text('opus_playback_key'),
+    storageProvider: text('storage_provider').default('private_vault').notNull(), // gcs | s3 | private_vault | metadata_only
+    gcsBucket: text('gcs_bucket'),
+    originalFormat: text('original_format').default('wav').notNull(),
+    compressedFormat: text('compressed_format').default('opus').notNull(),
+    mimeType: text('mime_type').default('audio/wav').notNull(),
+    fileSizeBytes: integer('file_size_bytes').default(0).notNull(),
+    compressedSizeBytes: integer('compressed_size_bytes').default(0).notNull(),
+    storageSavedBytes: integer('storage_saved_bytes').default(0).notNull(),
+    compressionRatio: real('compression_ratio').default(1).notNull(),
+    codec: text('codec').default('opus').notNull(),
+    codecVersion: text('codec_version').default('libopus').notNull(),
+    bitrateKbps: integer('bitrate_kbps').default(24).notNull(),
+    durationSec: real('duration_sec').default(0).notNull(),
+    sampleRateHz: integer('sample_rate_hz').default(16000).notNull(),
+    channels: integer('channels').default(1).notNull(),
+    compressionProfile: text('compression_profile').default('voice_standard').notNull(),
+    processingStatus: text('processing_status').default('pending').notNull(), // pending | processing | completed | skipped_already_compressed | skipped_disabled | failed
+    sha256Checksum: text('sha256_checksum').notNull(),
+    malwareScanStatus: text('malware_scan_status').default('clean').notNull(), // clean | flagged | unconfigured
+    retentionExpiresAt: timestamp('retention_expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_asset_record_idx').on(t.recordId),
+    index('voice_asset_sha_idx').on(t.sha256Checksum),
+    index('voice_asset_user_idx').on(t.userId),
+    index('voice_asset_status_idx').on(t.processingStatus),
+    index('voice_asset_profile_idx').on(t.compressionProfile),
+  ]
+);
+
+// 65. voice_consent_records (5 separate explicit consents per recording)
+export const voiceConsentRecords = pgTable(
+  'voice_consent_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    audioAssetId: uuid('audio_asset_id').references(() => voiceAudioAssets.id, { onDelete: 'set null' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    serviceProcessing: boolean('service_processing').default(true).notNull(),
+    personalLearning: boolean('personal_learning').default(false).notNull(),
+    publicSharing: boolean('public_sharing').default(false).notNull(),
+    aiTraining: boolean('ai_training').default(false).notNull(), // MUST be explicit, never preselected
+    datasetExport: boolean('dataset_export').default(false).notNull(),
+    consentVersion: text('consent_version').default('v1.0-2026').notNull(),
+    consentSource: text('consent_source').default('explicit_checkbox').notNull(), // explicit_checkbox | legacy_audit_unclear | withdrawn
+    purposeSummary: text('purpose_summary').default('User-selected voice workflow').notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    withdrawnAt: timestamp('withdrawn_at'),
+    withdrawalReason: text('withdrawal_reason'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_consent_record_idx').on(t.recordId),
+    index('voice_consent_training_idx').on(t.aiTraining),
+  ]
+);
+
+// 66. voice_audio_processing_jobs (CPU-only validation & compression queue with retry/idempotency)
+export const voiceAudioProcessingJobs = pgTable(
+  'voice_audio_processing_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    audioAssetId: uuid('audio_asset_id').references(() => voiceAudioAssets.id, { onDelete: 'cascade' }),
+    jobType: text('job_type').default('validate_and_transcode').notNull(), // validate_and_transcode | opus_compress | stt_transcribe | qa_check
+    status: text('status').default('queued').notNull(), // queued | processing | completed | failed | skipped
+    codec: text('codec').default('opus').notNull(),
+    compressionProfile: text('compression_profile').default('voice_standard').notNull(),
+    workerMode: text('worker_mode').default('cpu_local').notNull(),
+    progressPercent: integer('progress_percent').default(0).notNull(),
+    errorMessage: text('error_message'),
+    attempts: integer('attempts').default(0).notNull(),
+    retryCount: integer('retry_count').default(0).notNull(),
+    deadLetter: boolean('dead_letter').default(false).notNull(),
+    idempotencyKey: text('idempotency_key').unique(),
+    processingDurationMs: integer('processing_duration_ms').default(0).notNull(),
+    startedAt: timestamp('started_at'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_proc_record_idx').on(t.recordId),
+    index('voice_proc_asset_idx').on(t.audioAssetId),
+    index('voice_proc_status_idx').on(t.status),
+  ]
+);
+
+// 67. voice_audio_quality_reports
+export const voiceAudioQualityReports = pgTable(
+  'voice_audio_quality_reports',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    audioAssetId: uuid('audio_asset_id').references(() => voiceAudioAssets.id, { onDelete: 'cascade' }),
+    silenceRatio: real('silence_ratio').default(0).notNull(),
+    noiseFloorDb: real('noise_floor_db').default(-45).notNull(),
+    clippingDetected: boolean('clipping_detected').default(false).notNull(),
+    invalidAudio: boolean('invalid_audio').default(false).notNull(),
+    durationValid: boolean('duration_valid').default(true).notNull(),
+    outputValidationStatus: text('output_validation_status').default('pending').notNull(), // pending | verified | fallback_original | failed
+    qualityScore: integer('quality_score').default(0).notNull(),
+    recommendation: text('recommendation').default('review').notNull(), // pass | review | reject
+    issuesJson: jsonb('issues_json').$type<string[]>().default([]).notNull(),
+    reportJson: jsonb('report_json').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_qa_record_idx').on(t.recordId)]
+);
+
+// 68. voice_transcripts
+export const voiceTranscripts = pgTable(
+  'voice_transcripts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    originalTranscript: text('original_transcript').default('').notNull(),
+    currentTranscript: text('current_transcript').default('').notNull(),
+    meiteiMayekText: text('meitei_mayek_text').default('').notNull(),
+    englishTranslation: text('english_translation').default('').notNull(),
+    sttProvider: text('stt_provider').default('manual_or_user').notNull(),
+    isUncertain: boolean('is_uncertain').default(false).notNull(),
+    isVerified: boolean('is_verified').default(false).notNull(),
+    codeSwitchingDetected: boolean('code_switching_detected').default(false).notNull(),
+    verifiedBy: integer('verified_by').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_trans_record_idx').on(t.recordId)]
+);
+
+// 69. voice_transcript_corrections
+export const voiceTranscriptCorrections = pgTable(
+  'voice_transcript_corrections',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    transcriptId: uuid('transcript_id')
+      .references(() => voiceTranscripts.id, { onDelete: 'cascade' })
+      .notNull(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    previousText: text('previous_text').notNull(),
+    correctedText: text('corrected_text').notNull(),
+    reason: text('reason').default('').notNull(),
+    correctedBy: integer('corrected_by').references(() => users.id, { onDelete: 'set null' }),
+    actorRole: text('actor_role').default('user').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_tcorr_record_idx').on(t.recordId)]
+);
+
+// 70. voice_dialect_labels
+export const voiceDialectLabels = pgTable(
+  'voice_dialect_labels',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    dialect: text('dialect').notNull(),
+    region: text('region').default('Manipur').notNull(),
+    accentNotes: text('accent_notes').default('').notNull(),
+    assignedBy: integer('assigned_by').references(() => users.id, { onDelete: 'set null' }),
+    isVerified: boolean('is_verified').default(false).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_dialect_record_idx').on(t.recordId)]
+);
+
+// 71. voice_duplicate_results (independent word / sentence / voice checks)
+export const voiceDuplicateResults = pgTable(
+  'voice_duplicate_results',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    wordStatus: text('word_status').default('NOT_APPLICABLE').notNull(),
+    sentenceStatus: text('sentence_status').default('NOT_APPLICABLE').notNull(),
+    voiceStatus: text('voice_status').default('NEW_AUDIO').notNull(),
+    exactShaDuplicateRecordId: uuid('exact_sha_duplicate_record_id'),
+    matchedEntityCode: text('matched_entity_code'),
+    similarityScore: real('similarity_score').default(0).notNull(),
+    detailsJson: jsonb('details_json').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_dup_record_idx').on(t.recordId)]
+);
+
+// 72. voice_review_records
+export const voiceReviewRecords = pgTable(
+  'voice_review_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    reviewerId: integer('reviewer_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewerEmail: text('reviewer_email').default('').notNull(),
+    decision: text('decision').notNull(), // approve | reject | exclude_from_training | request_correction
+    pronunciationVerified: boolean('pronunciation_verified').default(false).notNull(),
+    notes: text('notes').default('').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_rev_record_idx').on(t.recordId)]
+);
+
+// 73. voice_training_eligibility (strict STT vs TTS gate)
+export const voiceTrainingEligibility = pgTable(
+  'voice_training_eligibility',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    sttEligible: boolean('stt_eligible').default(false).notNull(),
+    ttsEligible: boolean('tts_eligible').default(false).notNull(),
+    publicDictionaryEligible: boolean('public_dictionary_eligible').default(false).notNull(),
+    exportEligible: boolean('export_eligible').default(false).notNull(),
+    blockingReasons: jsonb('blocking_reasons').$type<string[]>().default([]).notNull(),
+    evaluatedAt: timestamp('evaluated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_elig_stt_idx').on(t.sttEligible),
+    index('voice_elig_tts_idx').on(t.ttsEligible),
+  ]
+);
+
+// 74. voice_dataset_versions
+export const voiceDatasetVersions = pgTable('voice_dataset_versions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  versionCode: text('version_code').notNull().unique(), // VDS-v1.0.0
+  name: text('name').notNull(),
+  taskType: text('task_type').default('STT').notNull(), // STT | TTS | BOTH
+  status: text('status').default('ready').notNull(), // draft | ready | exported | archived
+  totalItems: integer('total_items').default(0).notNull(),
+  trainCount: integer('train_count').default(0).notNull(),
+  valCount: integer('val_count').default(0).notNull(),
+  testCount: integer('test_count').default(0).notNull(),
+  uniqueSpeakers: integer('unique_speakers').default(0).notNull(),
+  totalDurationSec: real('total_duration_sec').default(0).notNull(),
+  speakerDisjoint: boolean('speaker_disjoint').default(true).notNull(),
+  manifestSha256: text('manifest_sha256').default('').notNull(),
+  provenanceNotes: text('provenance_notes').default('').notNull(),
+  createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// 75. voice_dataset_items
+export const voiceDatasetItems = pgTable(
+  'voice_dataset_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    datasetVersionId: uuid('dataset_version_id')
+      .references(() => voiceDatasetVersions.id, { onDelete: 'cascade' })
+      .notNull(),
+    recordId: uuid('record_id')
+      .references(() => voiceCollectionRecords.id, { onDelete: 'cascade' })
+      .notNull(),
+    split: text('split').default('train').notNull(), // train | val | test
+    speakerAnonymousId: text('speaker_anonymous_id').notNull(),
+    transcriptSnapshot: text('transcript_snapshot').notNull(),
+    dialectSnapshot: text('dialect_snapshot').notNull(),
+    durationSec: real('duration_sec').default(0).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('voice_ds_item_ver_idx').on(t.datasetVersionId),
+    uniqueIndex('voice_ds_item_unique_uidx').on(t.datasetVersionId, t.recordId),
+  ]
+);
+
+// 76. voice_dataset_exports
+export const voiceDatasetExports = pgTable(
+  'voice_dataset_exports',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    datasetVersionId: uuid('dataset_version_id')
+      .references(() => voiceDatasetVersions.id, { onDelete: 'cascade' })
+      .notNull(),
+    format: text('format').default('jsonl').notNull(), // jsonl | csv | colab_bundle
+    targetPipeline: text('target_pipeline').default('stt').notNull(), // stt | tts
+    itemCount: integer('item_count').default(0).notNull(),
+    exportedByEmail: text('exported_by_email').default('').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_ds_exp_ver_idx').on(t.datasetVersionId)]
+);
+
+// 77. voice_model_versions
+export const voiceModelVersions = pgTable('voice_model_versions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  modelCode: text('model_code').notNull().unique(),
+  modelType: text('model_type').notNull(), // stt | tts | pronunciation
+  providerAdapter: text('provider_adapter').default('external_configurable').notNull(),
+  versionLabel: text('version_label').notNull(),
+  datasetVersionId: uuid('dataset_version_id').references(() => voiceDatasetVersions.id, { onDelete: 'set null' }),
+  status: text('status').default('unconfigured').notNull(), // unconfigured | draft | active | archived
+  configNotes: text('config_notes').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// 78. voice_training_jobs (CPU prep + optional Colab / Kaggle / Cloud GPU adapter jobs)
+export const voiceTrainingJobs = pgTable('voice_training_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  jobCode: text('job_code').notNull().unique(),
+  datasetVersionId: uuid('dataset_version_id').references(() => voiceDatasetVersions.id, { onDelete: 'set null' }),
+  targetPlatform: text('target_platform').default('google_colab').notNull(), // google_colab | kaggle | cloud_gpu | dedicated_gpu
+  taskType: text('task_type').default('stt').notNull(), // stt | tts | pronunciation
+  status: text('status').default('manifest_ready').notNull(), // manifest_ready | awaiting_gpu_worker | running | completed | failed
+  honestNotice: text('honest_notice').default('No GPU worker connected — export dataset manifest to run on Colab/Kaggle/Cloud GPU.').notNull(),
+  createdByEmail: text('created_by_email').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// 79. voice_model_evaluations
+export const voiceModelEvaluations = pgTable('voice_model_evaluations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  modelVersionId: uuid('model_version_id')
+    .references(() => voiceModelVersions.id, { onDelete: 'cascade' })
+    .notNull(),
+  datasetVersionId: uuid('dataset_version_id').references(() => voiceDatasetVersions.id, { onDelete: 'set null' }),
+  metricName: text('metric_name').notNull(), // wer | cer | mos
+  metricValue: real('metric_value').notNull(),
+  notes: text('notes').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// 80. voice_deletion_requests
+export const voiceDeletionRequests = pgTable(
+  'voice_deletion_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id').references(() => voiceCollectionRecords.id, { onDelete: 'set null' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    requestType: text('request_type').default('delete_recording').notNull(), // withdraw_training | delete_recording
+    reason: text('reason').default('').notNull(),
+    status: text('status').default('completed').notNull(), // pending | completed
+    releasedModelNotice: text('released_model_notice')
+      .default('Removed from future training and active storage. Already-released datasets or previously trained model weights cannot be retroactively altered.')
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_del_user_idx').on(t.userId)]
+);
+
+// 81. voice_audit_logs
+export const voiceAuditLogs = pgTable(
+  'voice_audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    recordId: uuid('record_id').references(() => voiceCollectionRecords.id, { onDelete: 'set null' }),
+    audioAssetId: uuid('audio_asset_id').references(() => voiceAudioAssets.id, { onDelete: 'set null' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    actorEmail: text('actor_email').default('system').notNull(),
+    actorRole: text('actor_role').default('system').notNull(),
+    action: text('action').notNull(),
+    details: text('details').default('').notNull(),
+    metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('voice_audit_action_idx').on(t.action)]
+);
+
+// 82. voice_compression_profiles (Admin-configurable Opus & optional neural codec feature flags)
+export const voiceCompressionProfiles = pgTable('voice_compression_profiles', {
+  id: serial('id').primaryKey(),
+  profileKey: text('profile_key').notNull().unique(), // voice_low_bandwidth | voice_standard | voice_high_quality | voice_streaming | voice_archive
+  label: text('label').notNull(),
+  description: text('description').default('').notNull(),
+  codec: text('codec').default('opus').notNull(),
+  bitrateKbps: integer('bitrate_kbps').notNull(),
+  sampleRateHz: integer('sample_rate_hz').notNull(),
+  channels: integer('channels').default(1).notNull(),
+  complexity: integer('complexity').default(10).notNull(),
+  application: text('application').default('voip').notNull(), // voip | audio | restricted_lowdelay
+  vbr: boolean('vbr').default(true).notNull(),
+  isDefault: boolean('is_default').default(false).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  compressionEnabled: boolean('compression_enabled').default(true).notNull(),
+  neuralEncodecEnabled: boolean('neural_encodec_enabled').default(false).notNull(),
+  neuralDacEnabled: boolean('neural_dac_enabled').default(false).notNull(),
+  audiodecBlocked: boolean('audiodec_blocked').default(true).notNull(),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+
+
 
 

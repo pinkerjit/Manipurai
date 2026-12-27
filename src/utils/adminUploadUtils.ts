@@ -104,7 +104,7 @@ export function parseBulkUploadInput(
   rawText: string,
   type: 'word' | 'sentence'
 ): { ok: true; items: Record<string, string>[] } | { ok: false; error: string } {
-  const trimmed = (rawText || '').trim();
+  const trimmed = (rawText || '').replace(/^\uFEFF/, '').trim();
   if (!trimmed) {
     return { ok: false, error: 'Please paste JSON or CSV content, or select a .json / .csv file.' };
   }
@@ -113,37 +113,43 @@ export function parseBulkUploadInput(
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray((parsed as any)?.items)
+          ? (parsed as any).items
+          : Array.isArray((parsed as any)?.data)
+            ? (parsed as any).data
+            : [parsed];
       if (arr.length === 0) {
         return { ok: false, error: 'JSON array is empty.' };
       }
       const normalized: Record<string, string>[] = arr
-        .filter(item => item && typeof item === 'object')
+        .filter((item: any) => item && typeof item === 'object')
         .map((item: any): Record<string, string> => {
           if (type === 'word') {
-            const rom = String(item.wordRomanized || item.romanized || '').trim();
-            const mayek = String(item.wordMeitei || item.meiteiMayek || '').trim();
+            const rom = String(item.wordRomanized || item.romanized || item.manipuri || item.word || '').trim();
+            const mayek = String(item.wordMeitei || item.meiteiMayek || item.meitei || '').trim();
             return {
               wordEnglish: String(item.wordEnglish || item.english || '').trim(),
               wordRomanized: rom || (mayek ? meiteiMayekToRoman(mayek) : ''),
               wordMeitei: mayek || (rom ? romanToMeiteiMayek(rom) : ''),
               meaning: String(item.meaning || item.definition || '').trim(),
-              partOfSpeech: String(item.partOfSpeech || 'noun').trim(),
+              partOfSpeech: String(item.partOfSpeech || item.pos || 'noun').trim(),
               category: String(item.category || 'General').trim(),
               dialect: String(item.dialect || 'Imphal Central Standard').trim(),
             };
           }
-          const rom = String(item.romanized || '').trim();
-          const mayek = String(item.meiteiMayek || '').trim();
+          const rom = String(item.romanized || item.sentence || item.text || '').trim();
+          const mayek = String(item.meiteiMayek || item.meitei || '').trim();
           return {
-            english: String(item.english || '').trim(),
+            english: String(item.english || item.translation || '').trim(),
             romanized: rom || (mayek ? meiteiMayekToRoman(mayek) : ''),
             meiteiMayek: mayek || (rom ? romanToMeiteiMayek(rom) : ''),
             category: String(item.category || 'General').trim(),
             dialect: String(item.dialect || 'Imphal Central Standard').trim(),
           };
         })
-        .filter(item =>
+        .filter((item: Record<string, string>) =>
           type === 'word'
             ? Boolean(item.wordEnglish || item.wordRomanized || item.wordMeitei)
             : Boolean(item.english || item.romanized || item.meiteiMayek)

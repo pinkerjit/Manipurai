@@ -193,6 +193,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     hasAudio: true,
     wordResult: {
       status: 'NEW WORD',
+      statusCode: 'NEW_WORD',
       similarityScore: 0.1,
       matchedEntry: null,
       matchedSource: null,
@@ -201,6 +202,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     },
     audioResult: {
       status: 'NEW AUDIO',
+      statusCode: 'NEW_AUDIO',
       similarityScore: 0,
       isExactChecksum: false,
       qualityScore: 95,
@@ -218,6 +220,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     hasAudio: true,
     wordResult: {
       status: 'EXACT WORD MATCH',
+      statusCode: 'EXISTING_WORD',
       similarityScore: 1.0,
       matchedEntry: SAMPLE_DICT[0],
       matchedSource: 'approved_dictionary',
@@ -226,6 +229,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     },
     audioResult: {
       status: 'SAME WORD, DIFFERENT SPEAKER RECORDING',
+      statusCode: 'NEW_PRONUNCIATION_RECORDING',
       similarityScore: 0.4,
       isExactChecksum: false,
       qualityScore: 92,
@@ -243,6 +247,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     hasAudio: true,
     wordResult: {
       status: 'EXACT WORD MATCH',
+      statusCode: 'EXISTING_WORD',
       similarityScore: 1.0,
       matchedEntry: SAMPLE_DICT[0],
       matchedSource: 'approved_dictionary',
@@ -251,6 +256,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     },
     audioResult: {
       status: 'EXACT AUDIO DUPLICATE',
+      statusCode: 'EXACT_AUDIO_DUPLICATE',
       similarityScore: 1.0,
       isExactChecksum: true,
       qualityScore: 90,
@@ -268,6 +274,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     hasAudio: true,
     sentenceResult: {
       status: 'NEW SENTENCE',
+      statusCode: 'NEW_SENTENCE',
       similarityScore: 0.2,
       matchedSentence: null,
       matchedSource: null,
@@ -276,6 +283,7 @@ test('Contribution Decision Engine: correctly calculates combined rewards and fl
     },
     audioResult: {
       status: 'NEW AUDIO',
+      statusCode: 'NEW_AUDIO',
       similarityScore: 0,
       isExactChecksum: false,
       qualityScore: 95,
@@ -426,3 +434,146 @@ test('Three-Type Combined Identification: covers user prompt examples A, B, C, D
   assert.equal(resE.proposedRewardPoints, 20);
 });
 
+test('Sentence Meitei Mayek matching, audio clipping detection, Case C summary, and custom rewardRates', () => {
+  // 1. Sentence Meitei Mayek exact match
+  const meiSentences: ExistingSentenceCandidate[] = [
+    {
+      id: 'sent_m1',
+      code: 'SENT-M1',
+      text: 'Eihak Manipurda leijei.',
+      meitei: 'ꯑꯩꯍꯥꯛ ꯃꯅꯤꯄꯨꯔꯗ ꯂꯩꯖꯩ',
+      translation: 'I reside in Manipur.',
+      dialect: 'Imphal Central Standard',
+      status: 'approved',
+      source: 'corpus_sentences',
+    },
+  ];
+  const meiMatch = identifySentenceContribution({
+    sentenceText: '',
+    sentenceMeitei: 'ꯑꯩꯍꯥꯛ ꯃꯅꯤꯄꯨꯔꯗ ꯂꯩꯖꯩ',
+    sentenceTranslation: 'I reside in Manipur.',
+    dialect: 'Imphal Central Standard',
+    existingSentences: meiSentences,
+  });
+  assert.equal(meiMatch.statusCode, 'EXISTING_SENTENCE');
+  assert.equal(meiMatch.isExact, true);
+  assert.equal(meiMatch.matchedSentence?.code, 'SENT-M1');
+
+  // 2. Audio clipping flags NEEDS_REVIEW
+  const clippedFp = computeAudioFingerprint({
+    buffer: Buffer.from('CLIPPED_AUDIO_SAMPLE_DATA_999999999'),
+    durationSec: 1.5,
+    silenceRatio: 0.1,
+    noiseFloorDb: -40,
+    clippingDetected: true,
+    associatedText: 'Ishing',
+  });
+  const clippedRes = identifyAudioContribution({
+    fingerprint: clippedFp,
+    associatedText: 'Ishing',
+    existingAudioRecords: [],
+  });
+  assert.equal(clippedRes.statusCode, 'NEEDS_REVIEW');
+  assert.match(clippedRes.explanation, /clipping/i);
+
+  // 3. Case C matchingEntitySummary falls back to matchedSentence
+  const caseC = makeContributionDecision({
+    sentenceText: 'Eihak Manipurda leijei.',
+    sentenceTranslation: 'I reside in Manipur.',
+    hasAudio: true,
+    sentenceResult: meiMatch,
+    audioResult: {
+      status: 'EXACT AUDIO DUPLICATE',
+      statusCode: 'EXACT_AUDIO_DUPLICATE',
+      similarityScore: 1.0,
+      isExactChecksum: true,
+      qualityScore: 90,
+      matchedRecord: { sha256: 'deadbeef', contributionCode: 'CTB-OLD' },
+      explanation: 'Duplicate audio file',
+    },
+  });
+  assert.equal(caseC.matchingEntitySummary?.code, 'SENT-M1');
+  assert.equal(caseC.proposedRewardPoints, 0);
+
+  // 4. Configurable DB rewardRates override default points
+  const customDecision = makeContributionDecision({
+    wordRomanized: 'Leibak',
+    wordEnglish: 'Country',
+    hasAudio: true,
+    wordResult: {
+      status: 'NEW WORD',
+      statusCode: 'NEW_WORD',
+      similarityScore: 0,
+      matchedEntry: null,
+      matchedSource: null,
+      isExact: false,
+      explanation: 'New word',
+    },
+    audioResult: {
+      status: 'NEW AUDIO',
+      statusCode: 'NEW_AUDIO',
+      similarityScore: 0,
+      isExactChecksum: false,
+      qualityScore: 95,
+      matchedRecord: null,
+      explanation: 'Fresh audio',
+    },
+    rewardRates: { newWordPoints: 12, wordAudioBonusPoints: 8 },
+  });
+  assert.equal(customDecision.proposedRewardPoints, 20);
+  const customDecision2 = makeContributionDecision({
+    wordRomanized: 'Ishing',
+    wordEnglish: 'Water',
+    hasAudio: true,
+    wordResult: {
+      status: 'EXACT WORD MATCH',
+      statusCode: 'EXISTING_WORD',
+      similarityScore: 1.0,
+      matchedEntry: SAMPLE_DICT[0],
+      matchedSource: 'approved_dictionary',
+      isExact: true,
+      explanation: 'Exact word',
+    },
+    audioResult: {
+      status: 'NEW AUDIO',
+      statusCode: 'NEW_AUDIO',
+      similarityScore: 0,
+      isExactChecksum: false,
+      qualityScore: 95,
+      matchedRecord: null,
+      explanation: 'Fresh audio',
+    },
+    rewardRates: { wordAudioOnlyPoints: 14 },
+  });
+  assert.equal(customDecision2.proposedRewardPoints, 14);
+});
+
+test('Audio Identification: flags empty buffer, zero duration, and high silence as NEEDS_REVIEW', () => {
+  const emptyFp = computeAudioFingerprint({
+    buffer: Buffer.alloc(0),
+    durationSec: 0,
+    associatedText: 'Ishing',
+  });
+  const emptyRes = identifyAudioContribution({
+    fingerprint: emptyFp,
+    associatedText: 'Ishing',
+    existingAudioRecords: [],
+  });
+  assert.equal(emptyRes.statusCode, 'NEEDS_REVIEW');
+  assert.match(emptyRes.explanation, /invalid or empty audio/i);
+  assert.match(emptyRes.explanation, /duration/i);
+
+  const silentFp = computeAudioFingerprint({
+    buffer: Buffer.from('SILENT_SAMPLE_AUDIO_PAYLOAD_123456'),
+    durationSec: 2.0,
+    silenceRatio: 0.92,
+    associatedText: 'Ishing',
+  });
+  const silentRes = identifyAudioContribution({
+    fingerprint: silentFp,
+    associatedText: 'Ishing',
+    existingAudioRecords: [],
+  });
+  assert.equal(silentRes.statusCode, 'NEEDS_REVIEW');
+  assert.match(silentRes.explanation, /silence/i);
+});

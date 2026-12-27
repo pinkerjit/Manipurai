@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
   Database,
   FileText,
   Mic,
+  Play,
   PlusCircle,
   Square,
   Trash2,
@@ -21,6 +22,7 @@ import {
   validateWordUpload,
 } from '../utils/adminUploadUtils';
 import { audioSynthesizer } from '../utils/audioSynthesizer';
+import { useAdminAudioPlayer } from '../utils/adminAudioPlayer';
 
 interface AdminUploadHubProps {
   defaultSpeakerName: string;
@@ -42,6 +44,7 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [summary, setSummary] = useState<ContentSummary | null>(null);
+  const { playingId, togglePlay } = useAdminAudioPlayer();
 
   // Word Upload State
   const [wordForm, setWordForm] = useState({
@@ -95,6 +98,11 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
   // Bulk Upload State
   const [bulkType, setBulkType] = useState<'word' | 'sentence'>('word');
   const [bulkText, setBulkText] = useState('');
+  const [bulkFileName, setBulkFileName] = useState('');
+  const bulkPreview = useMemo(
+    () => (bulkText.trim() ? parseBulkUploadInput(bulkText, bulkType) : null),
+    [bulkText, bulkType]
+  );
 
   const loadContentSummary = async () => {
     try {
@@ -342,8 +350,22 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
         setStatusMsg({ text: data.error || 'Bulk upload failed.', type: 'error' });
         return;
       }
-      setStatusMsg({ text: `Successfully imported ${data.count} ${bulkType}(s)!`, type: 'success' });
+      const dbInfo =
+        typeof data.dbPersistedCount === 'number'
+          ? ` (${data.dbPersistedCount} saved to database`
+          : '';
+      const skipInfo =
+        typeof data.skipped === 'number' && data.skipped > 0
+          ? `${dbInfo ? ', ' : ' ('}${data.skipped} skipped)`
+          : dbInfo
+            ? ')'
+            : '';
+      setStatusMsg({
+        text: data.message || `Successfully imported ${data.count} ${bulkType}(s)${dbInfo}${skipInfo}!`,
+        type: 'success',
+      });
       setBulkText('');
+      setBulkFileName('');
       await loadContentSummary();
       onUploaded?.();
     } catch (err: any) {
@@ -354,14 +376,19 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
   };
 
   const handleDeleteContent = async (type: 'word' | 'sentence' | 'audio', id: string) => {
+    setStatusMsg(null);
     try {
       const res = await fetch(`/api/admin/content/${type}/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        await loadContentSummary();
-        onUploaded?.();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({ text: data.error || `Failed to delete ${type}.`, type: 'error' });
+        return;
       }
-    } catch {
-      // ignore
+      setStatusMsg({ text: `Deleted ${type} successfully.`, type: 'success' });
+      await loadContentSummary();
+      onUploaded?.();
+    } catch (err: any) {
+      setStatusMsg({ text: err?.message || `Error deleting ${type}.`, type: 'error' });
     }
   };
 
@@ -960,37 +987,117 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
                 </select>
               </div>
 
-              <div className="flex items-center gap-2">
-                <label className="px-3 py-1.5 rounded-xl bg-[#EBF6FE] dark:bg-[#0F1B2E] border border-[#D4EAF8] dark:border-[#213652] font-semibold cursor-pointer">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 rounded-xl bg-[#EBF6FE] dark:bg-[#0F1B2E] border border-[#D4EAF8] dark:border-[#213652] font-semibold cursor-pointer hover:bg-[#DCF0FD]">
                   Load .CSV / .JSON File
                   <input
                     type="file"
                     accept=".csv,.tsv,.json,.txt"
                     className="hidden"
                     onChange={e => {
-                      const file = e.target.files?.[0];
+                      const input = e.target;
+                      const file = input.files?.[0];
                       if (!file) return;
                       const reader = new FileReader();
-                      reader.onload = () => setBulkText(String(reader.result || ''));
-                      reader.readAsText(file);
+                      reader.onload = () => {
+                        setBulkText(String(reader.result || ''));
+                        setBulkFileName(file.name);
+                        setStatusMsg(null);
+                      };
+                      reader.onerror = () => {
+                        setStatusMsg({ text: `Could not read file "${file.name}".`, type: 'error' });
+                      };
+                      reader.readAsText(file, 'utf-8');
+                      input.value = '';
                     }}
                   />
                 </label>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setBulkFileName('sample.csv');
+                    setStatusMsg(null);
                     setBulkText(
                       bulkType === 'word'
                         ? 'wordEnglish,wordRomanized,meaning,partOfSpeech,category\nSky,Atiya,"The upper atmosphere or heavens",noun,Nature\nFlower,Lei,"A blossom of a plant",noun,Flora'
                         : 'english,romanized,category\nGood morning,Ayukki khurumjari,Greetings\nThank you very much,Yamna thagatchari,Politeness'
-                    )
-                  }
+                    );
+                  }}
                   className="px-3 py-1.5 rounded-xl border border-[#D4EAF8] dark:border-[#213652] font-semibold hover:bg-[#EBF6FE]"
                 >
                   Insert Sample CSV
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkFileName('sample.json');
+                    setStatusMsg(null);
+                    setBulkText(
+                      bulkType === 'word'
+                        ? JSON.stringify(
+                            [
+                              {
+                                wordEnglish: 'Sky',
+                                wordRomanized: 'Atiya',
+                                meaning: 'The upper atmosphere or heavens',
+                                partOfSpeech: 'noun',
+                                category: 'Nature',
+                              },
+                              {
+                                wordEnglish: 'Flower',
+                                wordRomanized: 'Lei',
+                                meaning: 'A blossom of a plant',
+                                partOfSpeech: 'noun',
+                                category: 'Flora',
+                              },
+                            ],
+                            null,
+                            2
+                          )
+                        : JSON.stringify(
+                            [
+                              {
+                                english: 'Good morning',
+                                romanized: 'Ayukki khurumjari',
+                                category: 'Greetings',
+                              },
+                              {
+                                english: 'Thank you very much',
+                                romanized: 'Yamna thagatchari',
+                                category: 'Politeness',
+                              },
+                            ],
+                            null,
+                            2
+                          )
+                    );
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-[#D4EAF8] dark:border-[#213652] font-semibold hover:bg-[#EBF6FE]"
+                >
+                  Insert Sample JSON
+                </button>
+                {bulkText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkText('');
+                      setBulkFileName('');
+                      setStatusMsg(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-[#E25D5D]/40 text-[#E25D5D] font-semibold hover:bg-[#E25D5D]/10"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
             </div>
+
+            {bulkFileName && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EBF6FE] dark:bg-[#0F1B2E] border border-[#D4EAF8] dark:border-[#213652] text-[11px] font-semibold text-[#142333] dark:text-[#F0F8FF]">
+                <FileText size={13} className="text-[#4F8EF7]" />
+                <span>Loaded: {bulkFileName}</span>
+              </div>
+            )}
 
             <div>
               <label htmlFor="admin-bulk-textarea" className="font-semibold block mb-1">
@@ -1000,7 +1107,10 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
                 id="admin-bulk-textarea"
                 rows={6}
                 value={bulkText}
-                onChange={e => setBulkText(e.target.value)}
+                onChange={e => {
+                  setBulkText(e.target.value);
+                  if (!e.target.value.trim()) setBulkFileName('');
+                }}
                 placeholder={
                   bulkType === 'word'
                     ? 'wordEnglish,wordRomanized,meaning,partOfSpeech,category\nWater,Ishing,Clear liquid H2O,noun,Nature'
@@ -1010,15 +1120,96 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
               />
             </div>
 
+            {/* Live Parsed Row Preview */}
+            {bulkPreview && (
+              <div
+                className={`p-3.5 rounded-2xl border space-y-2 ${
+                  bulkPreview.ok
+                    ? 'bg-[#F2FAFF] dark:bg-[#0F1B2E] border-[#D4EAF8] dark:border-[#213652]'
+                    : 'bg-[#E25D5D]/10 border-[#E25D5D]/40 text-[#b83737] dark:text-[#f28b8b]'
+                }`}
+              >
+                {!bulkPreview.ok ? (
+                  <div className="flex items-center gap-2 font-bold">
+                    <AlertCircle size={15} />
+                    <span>{bulkPreview.error}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#227e4c] dark:text-[#6fd99f] flex items-center gap-1.5">
+                        <CheckCircle2 size={14} />
+                        <span>
+                          Ready to import {bulkPreview.items.length} {bulkType}
+                          {bulkPreview.items.length === 1 ? '' : 's'}
+                        </span>
+                      </span>
+                      {bulkPreview.items.length > 8 && (
+                        <span className="text-[10px] text-[#768EA4]">Showing first 8 rows</span>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-[#E1F1FC] dark:border-[#213652] bg-white dark:bg-[#142238]">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-[#EBF6FE] dark:bg-[#0F1B2E] text-[#4D657C] dark:text-[#8FB0CE]">
+                          {bulkType === 'word' ? (
+                            <tr>
+                              <th className="px-3 py-1.5 font-bold">English</th>
+                              <th className="px-3 py-1.5 font-bold">Romanized</th>
+                              <th className="px-3 py-1.5 font-bold">Meitei Mayek</th>
+                              <th className="px-3 py-1.5 font-bold">POS</th>
+                              <th className="px-3 py-1.5 font-bold">Category</th>
+                            </tr>
+                          ) : (
+                            <tr>
+                              <th className="px-3 py-1.5 font-bold">English</th>
+                              <th className="px-3 py-1.5 font-bold">Romanized</th>
+                              <th className="px-3 py-1.5 font-bold">Meitei Mayek</th>
+                              <th className="px-3 py-1.5 font-bold">Category</th>
+                            </tr>
+                          )}
+                        </thead>
+                        <tbody className="divide-y divide-[#E6F3FC] dark:divide-[#213652]">
+                          {bulkPreview.items.slice(0, 8).map((row, i) =>
+                            bulkType === 'word' ? (
+                              <tr key={i}>
+                                <td className="px-3 py-1.5 font-semibold">{row.wordEnglish || '—'}</td>
+                                <td className="px-3 py-1.5">{row.wordRomanized || '—'}</td>
+                                <td className="px-3 py-1.5 font-meetei">{row.wordMeitei || '—'}</td>
+                                <td className="px-3 py-1.5">{row.partOfSpeech || 'noun'}</td>
+                                <td className="px-3 py-1.5">{row.category || 'General'}</td>
+                              </tr>
+                            ) : (
+                              <tr key={i}>
+                                <td className="px-3 py-1.5 font-semibold">{row.english || '—'}</td>
+                                <td className="px-3 py-1.5">{row.romanized || '—'}</td>
+                                <td className="px-3 py-1.5 font-meetei">{row.meiteiMayek || '—'}</td>
+                                <td className="px-3 py-1.5">{row.category || 'General'}</td>
+                              </tr>
+                            )
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || !bulkPreview?.ok}
                 onClick={handleBulkSubmit}
-                className="px-6 py-2.5 rounded-xl bg-[#4F8EF7] text-white font-bold text-xs hover:bg-[#3d7be0] disabled:opacity-60 transition-transform active:scale-95 shadow-xs flex items-center gap-2"
+                className="px-6 py-2.5 rounded-xl bg-[#4F8EF7] text-white font-bold text-xs hover:bg-[#3d7be0] disabled:opacity-50 transition-transform active:scale-95 shadow-xs flex items-center gap-2"
               >
                 <Upload size={16} />
-                <span>{submitting ? 'Importing...' : 'Execute Bulk Import'}</span>
+                <span>
+                  {submitting
+                    ? 'Importing...'
+                    : bulkPreview?.ok
+                      ? `Execute Bulk Import (${bulkPreview.items.length})`
+                      : 'Execute Bulk Import'}
+                </span>
               </button>
             </div>
           </div>
@@ -1030,7 +1221,7 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
         <div className="glass-panel p-6 rounded-3xl border border-[#D4EAF8] dark:border-[#213652] space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#142333] dark:text-[#F0F8FF]">
-              {subTab === 'sentence'
+              {subTab === 'sentence' || (subTab === 'bulk' && bulkType === 'sentence')
                 ? `Published Sentences (${summary.counts.sentences})`
                 : subTab === 'audio'
                   ? `Uploaded Audio Recordings (${summary.counts.audioRecordings})`
@@ -1054,8 +1245,21 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
                       Speaker: {rec.speakerName} · {rec.dialect} · {Number(rec.audioDuration || 0).toFixed(1)}s
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {rec.audioUrl && <audio controls src={rec.audioUrl} className="h-8 w-48" />}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={playingId === rec.id ? `Stop ${rec.title}` : `Play ${rec.title}`}
+                      onClick={() => togglePlay(rec.id, rec.audioUrl, rec.transcript || rec.title)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                        playingId === rec.id
+                          ? 'bg-[#3BB273] text-white'
+                          : 'bg-[#DDF2FF] hover:bg-[#CBEAFF] text-[#142333]'
+                      }`}
+                    >
+                      {playingId === rec.id ? <Square size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
+                      <span>{playingId === rec.id ? 'Stop' : 'Play'}</span>
+                    </button>
+                    {rec.audioUrl && <audio controls src={rec.audioUrl} className="h-8 w-44" />}
                     <button
                       type="button"
                       aria-label={`Delete audio ${rec.title}`}
@@ -1068,7 +1272,7 @@ export const AdminUploadHub: React.FC<AdminUploadHubProps> = ({
                 </div>
               ))}
             </div>
-          ) : subTab === 'sentence' ? (
+          ) : subTab === 'sentence' || (subTab === 'bulk' && bulkType === 'sentence') ? (
             <div className="space-y-2">
               {summary.sentences.slice(0, 10).map(sent => (
                 <div
